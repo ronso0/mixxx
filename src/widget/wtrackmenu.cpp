@@ -2537,7 +2537,7 @@ void WTrackMenu::slotRemoveFromDisk() {
         QPushButton* deleteBtn = pDelButtons->addButton(
                 tr("Okay"),
                 QDialogButtonBox::AcceptRole);
-        cancelBtn->setDefault(true);
+        deleteBtn->setDefault(true);
 
         // Populate the main layout
         auto pDelLayout = make_parented<QVBoxLayout>(&dlgDelConfirm);
@@ -2590,41 +2590,6 @@ void WTrackMenu::slotRemoveFromDisk() {
     if (!tracksToPurge.isEmpty()) {
         // Purge only those tracks whose files have actually been deleted.
         m_pLibrary->trackCollectionManager()->purgeTracks(tracksToPurge);
-
-        if (s_showPurgeSuccessPopup) {
-            // Show purge summary message
-            QMessageBox msgBoxPurgeTracks;
-            msgBoxPurgeTracks.setIcon(QMessageBox::Information);
-            QString msgTitle;
-            QString msgText;
-            if (m_pTrackModel) {
-                msgTitle = tr("Track Files Moved To Trash");
-                msgText =
-                        tr("%1 track files were moved to trash and purged "
-                           "from the Mixxx database.")
-                                .arg(QString::number(tracksToPurge.length())) +
-                        QStringLiteral("<br><br>") +
-                        tr("Note: if you are in the Computer or Recording view you "
-                           "need to click the current view again to see changes.");
-            } else {
-                msgTitle = tr("Track File Moved To Trash");
-                msgText = tr(
-                        "Track file was moved to trash and purged "
-                        "from the Mixxx database.");
-            }
-            QCheckBox notAgainCB(tr("Don't show again during this session"));
-            notAgainCB.setCheckState(Qt::Unchecked);
-            msgBoxPurgeTracks.setWindowTitle(msgTitle);
-            msgBoxPurgeTracks.setText(msgText);
-            msgBoxPurgeTracks.setTextFormat(Qt::RichText);
-            msgBoxPurgeTracks.setCheckBox(&notAgainCB);
-            msgBoxPurgeTracks.setStandardButtons(QMessageBox::Ok);
-            msgBoxPurgeTracks.exec();
-
-            if (notAgainCB.isChecked()) {
-                s_showPurgeSuccessPopup = false;
-            }
-        }
     }
 
     const QList<QString> tracksToKeep(trackOperator.getTracksToKeep());
