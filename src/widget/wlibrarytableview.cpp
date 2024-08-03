@@ -346,14 +346,16 @@ QModelIndex WLibraryTableView::moveCursor(CursorAction cursorAction,
     }
 
     switch (cursorAction) {
-    case QAbstractItemView::MoveLeft:
-    case QAbstractItemView::MoveRight:
-        if (modifiers & Qt::ControlModifier) {
-            // Ignore, so it can be handled by WLibrary::keyEvent
-            // to navigate to the sidebar
-            return current;
-        }
-        break;
+    // ronso0: disabled to allow moving the current index with Ctrl + Left/Right
+    // case QAbstractItemView::MoveLeft:
+    // case QAbstractItemView::MoveRight:
+    //     if (modifiers & Qt::ControlModifier) {
+    //         // Ignore, so it can be handled by WLibrary::keyPressEvent
+    //         // to navigate to the sidebar
+    //         return currentIndex();
+    //     }
+    //     break;
+
     // The up and down cursor keys should wrap the list around.
     // This behavior also applies to the `[Library],MoveVertical` action that is
     // usually bound to the library browse encoder on controllers. Otherwise
