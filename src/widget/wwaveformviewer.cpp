@@ -22,6 +22,8 @@ WWaveformViewer::WWaveformViewer(
           m_zoomZoneWidth(20),
           m_bScratching(false),
           m_bBending(false),
+          m_hotcueDragging(false),
+          m_draggedHotcue(Cue::kNoHotCue),
           m_pCueMenuPopup(make_parented<WCueMenuPopup>(pConfig, this)),
           m_pWaveformWidget(nullptr) {
     setMouseTracking(true);
@@ -57,7 +59,7 @@ void WWaveformViewer::setup(const QDomNode& node, const SkinContext& context) {
 void WWaveformViewer::resizeEvent(QResizeEvent* event) {
     Q_UNUSED(event);
     if (m_pWaveformWidget) {
-        // Note m_waveformWidget is a WaveformWidgetAbstract,
+        // Note m_pWaveformWidget is a WaveformWidgetAbstract,
         // so this calls the method of WaveformWidgetAbstract,
         // note of the derived waveform widgets which are also
         // a QWidget, though that will be called directly.
@@ -80,6 +82,10 @@ void WWaveformViewer::mousePressEvent(QMouseEvent* event) {
     if (!m_pWaveformWidget || m_pWaveformWidget->getType() == WaveformWidgetType::Empty) {
         return;
     }
+    const auto pCurrentTrack = m_pWaveformWidget->getTrackInfo();
+    if (!pCurrentTrack) {
+        return;
+    }
 
     m_mouseAnchor = event->pos();
 
@@ -90,21 +96,49 @@ void WWaveformViewer::mousePressEvent(QMouseEvent* event) {
             m_pWheel->setParameter(0.5);
             m_bBending = false;
         }
-        m_bScratching = true;
-        int eventPosValue =
-                m_pWaveformWidget->getOrientation() == Qt::Horizontal
-                ? event->pos().x()
-                : event->pos().y();
-        double audioSamplePerPixel = m_pWaveformWidget->getAudioSamplePerPixel();
-        double targetPosition = -1.0 * eventPosValue * audioSamplePerPixel * 2;
-        m_pScratchPosition->set(targetPosition);
-        m_pScratchPositionEnable->set(1.0);
+        // If we're clicking a hotcue mark -> start hotcue dragging
+        if (!isPlaying() && m_pHoveredMark) {
+            auto pCueAtClickPos = getCuePointerFromCueMark(m_pHoveredMark);
+            if (pCueAtClickPos) {
+                // Unhighlight mark so can darg the original cue mark image
+                unhighlightMark(m_pHoveredMark);
+                // Before we enable hotcue drag here and in WaveformWidgetRenderer
+                // (and subsequently in allshader::WaveformRenderMark and
+                // legacy WaveformRenderMark) we need to set the start position.
+                //
+                // We calculate the offset between pointer event ad cue position
+                // so set the sample (target) position on every move and the dragged
+                // mark can be rendered correctly.
+                // We also store the initial event pos to avoid that a single-/
+                // double-click shifts the cue due to random rounding offsets.
+                const double cuePos = m_pWaveformWidget->transformSamplePositionInRendererWorld(
+                        m_pHoveredMark->getSamplePosition());
+                const int eventPos = m_pWaveformWidget->getOrientation() == Qt::Horizontal
+                        ? m_mouseAnchor.x()
+                        : m_mouseAnchor.y();
+                m_hotcueDragMouseOffset = cuePos - eventPos;
+                m_pWaveformWidget->setHotcueDragPos(eventPos + m_hotcueDragMouseOffset);
+                m_hotcueDragging = true;
+                m_draggedHotcue = pCueAtClickPos->getHotCue();
+                m_pWaveformWidget->setHotcueDragIndex(m_draggedHotcue);
+                m_pWaveformWidget->setHotcueDragInProgress(true);
+            }
+        } else {
+            m_bScratching = true;
+            int eventPosValue =
+                    m_pWaveformWidget->getOrientation() == Qt::Horizontal
+                    ? m_mouseAnchor.x()
+                    : m_mouseAnchor.y();
+            double audioSamplePerPixel = m_pWaveformWidget->getAudioSamplePerPixel();
+            double targetPosition = -1.0 * eventPosValue * audioSamplePerPixel * 2;
+            m_pScratchPosition->set(targetPosition);
+            m_pScratchPositionEnable->set(1.0);
+        }
     } else if (event->button() == Qt::RightButton) {
-        const auto currentTrack = m_pWaveformWidget->getTrackInfo();
         if (!isPlaying() && m_pHoveredMark) {
             auto cueAtClickPos = getCuePointerFromCueMark(m_pHoveredMark);
             if (cueAtClickPos) {
-                m_pCueMenuPopup->setTrackCueGroup(currentTrack, cueAtClickPos, m_group);
+                m_pCueMenuPopup->setTrackCueGroup(pCurrentTrack, cueAtClickPos, m_group);
                 m_pCueMenuPopup->popup(event->globalPosition().toPoint());
             }
         } else {
@@ -114,13 +148,16 @@ void WWaveformViewer::mousePressEvent(QMouseEvent* event) {
                 m_pScratchPositionEnable->set(0.0);
                 m_bScratching = false;
             }
+            if (m_hotcueDragging) {
+                stopHotcueDragging();
+            }
             m_pWheel->setParameter(0.5);
             m_bBending = true;
         }
     }
 
     // Set the cursor to a hand while the mouse is down (when cue menu is not open).
-    if (!m_pCueMenuPopup->isVisible()) {
+    if (!m_pCueMenuPopup->isVisible() && !m_hotcueDragging) {
         setCursor(Qt::ClosedHandCursor);
     }
 }
@@ -155,7 +192,18 @@ void WWaveformViewer::mouseMoveEvent(QMouseEvent* event) {
         // clamp to [0.0, 1.0]
         v = math_clamp(v, 0.0, 1.0);
         m_pWheel->setParameter(v);
-    } else if (!isPlaying()) {
+    } else if (m_hotcueDragging) {
+        if (isPlaying()) {
+            // Abort hotcue dragging if play was toggled since drag start
+            stopHotcueDragging();
+            return;
+        }
+        // Get cursor pos, apply offset and send pos to widget
+        const int eventPos = m_pWaveformWidget->getOrientation() == Qt::Horizontal
+                ? event->pos().x()
+                : event->pos().y();
+        m_pWaveformWidget->setHotcueDragPos(eventPos + m_hotcueDragMouseOffset);
+    } else {
         WaveformMarkPointer pMark;
         pMark = m_pWaveformWidget->getCueMarkAtPoint(event->pos());
         if (pMark && getCuePointerFromCueMark(pMark)) {
@@ -176,7 +224,7 @@ void WWaveformViewer::mouseMoveEvent(QMouseEvent* event) {
     }
 }
 
-void WWaveformViewer::mouseReleaseEvent(QMouseEvent* /*event*/) {
+void WWaveformViewer::mouseReleaseEvent(QMouseEvent* pEvent) {
     if (m_bScratching) {
         m_pScratchPositionEnable->set(0.0);
         m_bScratching = false;
@@ -184,6 +232,29 @@ void WWaveformViewer::mouseReleaseEvent(QMouseEvent* /*event*/) {
     if (m_bBending) {
         m_pWheel->setParameter(0.5);
         m_bBending = false;
+    }
+    if (m_hotcueDragging) {
+        stopHotcueDragging();
+
+        auto pHotcue = m_pWaveformWidget->getCuePointerFromIndex(m_draggedHotcue);
+        if (!pHotcue) {
+            return;
+        }
+
+        // Ignore no-op
+        if (pEvent->pos() != m_mouseAnchor) {
+            QPoint offset;
+            if (m_pWaveformWidget->getOrientation() == Qt::Horizontal) {
+                offset.setX(std::lround(m_hotcueDragMouseOffset));
+            } else {
+                offset.setY(std::lround(m_hotcueDragMouseOffset));
+            }
+            double newSamPos =
+                    m_pWaveformWidget->transformRendererPositionToSamplePosition(
+                            pEvent->pos() + offset);
+            auto newCuePos = mixxx::audio::FramePos::fromEngineSamplePosMaybeInvalid(newSamPos);
+            pHotcue->setStartPosition(newCuePos);
+        }
     }
     m_mouseAnchor = QPoint();
 
@@ -248,14 +319,17 @@ void WWaveformViewer::slotLoadingTrack(TrackPointer pNewTrack, TrackPointer pOld
 }
 
 void WWaveformViewer::onZoomChange(double zoom) {
-    //qDebug() << "WaveformWidgetRenderer::onZoomChange" << this << zoom;
+    // qDebug() << "WaveformWidgetRenderer::onZoomChange" << this << zoom;
     setZoom(zoom);
     // notify back the factory to sync zoom if needed
     WaveformWidgetFactory::instance()->notifyZoomChange(this);
 }
 
 void WWaveformViewer::setZoom(double zoom) {
-    //qDebug() << "WaveformWidgetRenderer::setZoom" << zoom;
+    // qDebug() << "WaveformWidgetRenderer::setZoom" << zoom;
+    // Stop hotcue dragging since zooming changes the sample/renderworld relation
+    // the drag pos propagation is based on.
+    stopHotcueDragging();
     if (m_pWaveformWidget) {
         m_pWaveformWidget->setZoom(zoom);
     }
@@ -347,6 +421,19 @@ void WWaveformViewer::unhighlightMark(WaveformMarkPointer pMark) {
     if (pCue) {
         QColor originalColor = mixxx::RgbColor::toQColor(pCue->getColor());
         pMark->setBaseColor(originalColor, m_dimBrightThreshold);
+    }
+}
+
+void WWaveformViewer::stopHotcueDragging() {
+    m_hotcueDragging = false;
+    m_pWaveformWidget->setHotcueDragInProgress(false);
+    m_pWaveformWidget->setHotcueDragIndex(Cue::kNoHotCue);
+    // Both after Track::cuesUpdated() triggered a renderer update and
+    // when this was a no-op the mark is now be underneath the cursor.
+    // FIXME Doesn't work after shifting the cue. Though hover is not required
+    // to drag it again.
+    if (m_pHoveredMark) {
+        highlightMark(m_pHoveredMark);
     }
 }
 
