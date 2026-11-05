@@ -216,6 +216,14 @@
             <Layout>horizontal</Layout>
             <SizePolicy>min,min</SizePolicy>
             <Children>
+              <Template src="skins:LateNight/controls/button_2state_display.xml">
+                <!-- <SetVariable name="TooltipId">beatloop_activate</SetVariable> -->
+                <SetVariable name="ObjectName">LoopActivate</SetVariable>
+                <SetVariable name="Size">13f,26f</SetVariable>
+                <!-- <SetVariable name="BtnSize">square</SetVariable> -->
+                <SetVariable name="ConfigKey"><Variable name="Group"/>,reloop_toggle</SetVariable>
+              </Template>
+
               <Template src="skins:LateNight/controls/button_2state_right_display.xml">
                 <SetVariable name="TooltipId">beatloop_activate</SetVariable>
                 <SetVariable name="ObjectName">LoopActivate</SetVariable>
