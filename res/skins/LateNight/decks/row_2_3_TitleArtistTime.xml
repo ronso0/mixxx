@@ -94,6 +94,19 @@
                       <BindProperty>highlight</BindProperty>
                     </Connection>
                   </TrackProperty>
+                  <TrackProperty>
+                    <ObjectName>CommentText</ObjectName>
+                    <Size>10me,25f</Size>
+                    <TooltipId>track_comment</TooltipId>
+                    <Property>comment</Property>
+                    <Alignment>center</Alignment>
+                    <Elide>right</Elide>
+                    <Channel><Variable name="ChanNum"/></Channel>
+                    <Connection>
+                      <ConfigKey><Variable name="Group"/>,track_loaded</ConfigKey>
+                      <BindProperty>highlight</BindProperty>
+                    </Connection>
+                  </TrackProperty>
                 </Children>
               </WidgetGroup>
               <WidgetGroup>
