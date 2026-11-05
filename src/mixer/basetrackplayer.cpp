@@ -737,18 +737,47 @@ void BaseTrackPlayerImpl::slotTrackLoaded(TrackPointer pNewTrack,
                     reset == TrackLoadReset::RESET_ULTRASPEED ||
                     reset == TrackLoadReset::RESET_PITCH_AND_SPEED ||
                     reset == TrackLoadReset::RESET_PITCH_AND_ULTRASPEED) {
+                qWarning() << "BaseTrackPLayer::slotTrackLoaded -- SPEED || "
+                              "ULTRASPEED || PITCH_SPEED || PITCH_ULTRASPEED";
                 // Avoid resetting speed if sync lock is enabled and other decks with sync enabled
                 // are playing, as this would change the speed of already playing decks.
                 if (!m_pEngineMixer->getEngineSync()->otherSyncedPlaying(getGroup())) {
+                    qWarning() << "--> !otherSyncedPlaying" << getGroup();
                     if (reset == TrackLoadReset::RESET_SPEED ||
                             reset == TrackLoadReset::RESET_PITCH_AND_SPEED) {
+                        qWarning() << "--> SPEED || PITCH_SPEED --> reset rate_ratio 1.0";
                         m_rateRatio.set(1.0);
                     }
 
+                    // TODO this seems to interfere with Sync:
+                    // * Sync enabled on both decks, bot stopped
+                    // * rate_ultra significantly off on deck1
+                    // * load track to deck1
+                    //   = rate visuals are reset, actual rate is not
+                    //    ( disable Sync on deck2, load the same track
+                    //    ( = waveforms/beats don't match
                     auto* pRateUltraControl = ControlObject::getControl(m_group, "rate_ultra");
                     if (pRateUltraControl) {
+                        // && reset == TrackLoadReset::RESET_PITCH_AND_ULTRASPEED ??
+                        // Always reset rate_ultra - in case it has been touched
+                        qWarning() << "--> reset ultra 0.0";
                         pRateUltraControl->set(0);
                     }
+                } else {
+                    qWarning() << "--> has otherSyncedPlaying (" << getGroup()
+                               << ") -> don't reset rate_ratio/rate_ultra";
+                    // if (reset == TrackLoadReset::RESET_ULTRASPEED || reset ==
+                    // TrackLoadReset::RESET_PITCH_AND_ULTRASPEED) {
+                    //     auto* pRateUltraControl =
+                    //     ControlObject::getControl(m_group, "rate_ultra"); if
+                    //     (pRateUltraControl) {
+                    //         // && reset ==
+                    //         TrackLoadReset::RESET_PITCH_AND_ULTRASPEED ??
+                    //         // Always reset rate_ultra - in case it has been
+                    //         touched qWarning() << "--> reset ultra 0.0";
+                    //         pRateUltraControl->set(0);
+                    //     }
+                    // }
                 }
             }
             if (reset == TrackLoadReset::RESET_PITCH ||
