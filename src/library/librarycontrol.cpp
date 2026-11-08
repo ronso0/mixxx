@@ -1509,8 +1509,16 @@ void LibraryControl::slotGoToItem(double v) {
         QKeyEvent releaseSpace = QKeyEvent{QEvent::KeyRelease, Qt::Key_Space, Qt::NoModifier};
         auto* pWindow = QApplication::focusWindow();
         auto* pWid = QApplication::focusWidget();
-        qWarning() << "LibCon slotGoToItem, focWin:" << pWindow->title();
-        qWarning() << "LibCon slotGoToItem, focWid:" << pWid;
+        VERIFY_OR_DEBUG_ASSERT(pWindow) {
+            qWarning() << "LibCon slotGoToItem: no focus window! ignore";
+            return;
+        }
+        VERIFY_OR_DEBUG_ASSERT(pWid) {
+            qWarning() << "LibCon slotGoToItem: no focus widget! ignore";
+            return;
+        }
+        qWarning() << "LibCon slotGoToItem -> Space, focWin title:" << pWindow->title();
+        qWarning() << "LibCon slotGoToItem                 focWid:" << pWid;
         if (pWindow) {
             QApplication::sendEvent(pWindow, &pressSpace);
             QApplication::sendEvent(pWindow, &releaseSpace);
