@@ -33,6 +33,11 @@ LibraryFeature::LibraryFeature(
     m_icon = QIcon(kIconPath.arg(m_iconName));
 }
 
+void LibraryFeature::updateIcon(const QString& iconName) {
+    m_iconName = iconName;
+    m_icon = QIcon(kIconPath.arg(iconName));
+}
+
 void LibraryFeature::selectAndActivate(const QModelIndex& index) {
     if (index.isValid()) {
         emit featureSelect(this, index);

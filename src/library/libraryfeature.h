@@ -180,6 +180,8 @@ class LibraryFeature : public QObject {
     void trackSelected(TrackPointer pTrack);
 
   protected:
+    // update sidebar icon
+    void updateIcon(const QString& iconName);
     // TODO: Move common crate/playlist functions into
     // a separate base class
     static bool exportPlaylistItemsIntoFile(
