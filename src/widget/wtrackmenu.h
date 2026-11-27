@@ -112,6 +112,7 @@ class WTrackMenu : public QMenu {
     // This has been done on purpose to ensure menu doesn't popup without loaded track(s).
     void popup(const QPoint& pos, QAction* at = nullptr);
     void slotShowDlgTrackInfo(bool findReplaceMode = false);
+    void slotPinTrack();
     // Library management
     void clearComments() {
         slotClearComment();
@@ -330,6 +331,9 @@ class WTrackMenu : public QMenu {
     parented_ptr<QAction> m_pUnhideAct;
     parented_ptr<QAction> m_pPurgeAct;
     parented_ptr<QAction> m_pRemoveFromDiskAct;
+
+    // Pin loaded/selected Track
+    parented_ptr<QAction> m_pPinTrackAct;
 
     // Show track-editor action
     parented_ptr<QAction> m_pPropertiesAct;

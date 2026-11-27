@@ -190,6 +190,8 @@ class Library: public QObject {
 
     void showRecordingSettings();
 
+    void pinSelectedTrack(double v);
+    void pinLoadedTrack(const QString& group, double v);
     void pinnedTrackChanged(TrackPointer pTrack);
 
   private slots:

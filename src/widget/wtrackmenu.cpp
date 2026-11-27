@@ -304,6 +304,11 @@ void WTrackMenu::createActions() {
             QKeySequence(static_cast<int>(kHideRemoveShortcutModifier) |
                     kHideRemoveShortcutKey);
 
+    if (featureIsEnabled(Feature::Properties)) {
+        m_pPinTrackAct = make_parented<QAction>(tr("Pin Track"), this);
+        connect(m_pPinTrackAct, &QAction::triggered, this, &WTrackMenu::slotPinTrack);
+    }
+
     if (featureIsEnabled(Feature::LoadTo)) {
         if (featureIsEnabled(Feature::AutoDJ)) {
             m_pAutoDJBottomAct = make_parented<QAction>(tr("Auto DJ (bottom)"), this);
@@ -629,6 +634,10 @@ void WTrackMenu::setupActions() {
     addSeparator();
     if (featureIsEnabled(Feature::SearchRelated)) {
         addMenu(m_pSearchRelatedMenu);
+    }
+
+    if (featureIsEnabled(Feature::Properties)) {
+        addAction(m_pPinTrackAct);
     }
 
     if (featureIsEnabled(Feature::SelectInLibrary)) {
@@ -1015,6 +1024,10 @@ void WTrackMenu::updateMenus() {
 
     // Gray out some stuff if multiple songs were selected.
     const bool singleTrackSelected = getTrackCount() == 1;
+
+    if (featureIsEnabled(Feature::Properties)) {
+        m_pPinTrackAct->setEnabled(singleTrackSelected);
+    }
 
     auto pTrack = getFirstTrackPointer();
     VERIFY_OR_DEBUG_ASSERT(pTrack) {
@@ -2853,6 +2866,19 @@ void WTrackMenu::slotShowDlgTrackInfo(bool findReplaceMode) {
         }
         m_pDlgTrackInfo->show();
         m_pDlgTrackInfo->focusField(m_trackProperty);
+    }
+}
+
+void WTrackMenu::slotPinTrack() {
+    if (isEmpty()) {
+        return;
+    }
+
+    TrackPointer pTrack;
+    if (m_pTrackModel && getTrackCount() == 1) {
+        emit m_pLibrary->pinSelectedTrack(1.0);
+    } else {
+        emit m_pLibrary->pinLoadedTrack(m_deckGroup, 1.0);
     }
 }
 

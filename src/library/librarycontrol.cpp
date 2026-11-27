@@ -123,6 +123,11 @@ PinLoadedTrackController::PinLoadedTrackController(
             &LibraryControl::slotPinLoadedTrack);
 }
 
+void PinLoadedTrackController::set() {
+    QSignalBlocker(this);
+    m_pPinLoadedTrackControl->set(1);
+}
+
 void PinLoadedTrackController::reset() {
     QSignalBlocker(this);
     m_pPinLoadedTrackControl->set(0);
@@ -662,6 +667,16 @@ LibraryControl::LibraryControl(Library* pLibrary)
     m_pHasPinnedTrack = std::make_unique<ControlObject>(ConfigKey("[Library]", "has_pinned_track"));
     m_pHasPinnedTrack->setReadOnly();
 
+    // Connect to Library signals forwarded from WTrackMenu
+    connect(m_pLibrary,
+            &Library::pinSelectedTrack,
+            this,
+            &LibraryControl::slotPinSelectedTrack);
+    connect(m_pLibrary,
+            &Library::pinLoadedTrack,
+            this,
+            &LibraryControl::slotPinLoadedTrack);
+
 #ifdef MIXXX_USE_QML
     if (!CmdlineArgs::Instance().isQml())
 #endif
@@ -828,9 +843,9 @@ void LibraryControl::slotPinSelectedTrack(double v) {
             return;
         }
         TrackId id = pTrackTableView->getCurrentTrackId();
-        if (!id.isValid()) {
-            m_pPinSelectedTrack->setAndConfirm(0);
-        }
+        // We need to make sure the control is 1 (for GUI controls) in case
+        // this was triggered by a signal form WTrackMenu
+        m_pPinSelectedTrack->setAndConfirm(id.isValid() ? 1 : 0);
         newId = id;
     }
 
@@ -866,11 +881,14 @@ void LibraryControl::slotPinLoadedTrack(const QString& group, double v) {
     m_pPinSelectedTrack->setAndConfirm(0);
     // as well as all other players' pin controls
     for (const auto& pinController : m_pinLoadedTrackControllers) {
+        PinLoadedTrackController* pController = pinController.second.get();
         if (newId.isValid() && pinController.first == group) {
+            // We need to make sure the control is 1 (for GUI controls) in case
+            // this was triggered by a signal form WTrackMenu
+            pController->set();
             continue;
         }
-        PinLoadedTrackController* controller = pinController.second.get();
-        controller->reset();
+        pController->reset();
     }
     m_pinnedTrackId = newId;
     updateHasPinnedTrackControl();

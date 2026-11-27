@@ -59,6 +59,7 @@ class PinLoadedTrackController : public QObject {
   public:
     PinLoadedTrackController(LibraryControl* pParent, const QString& group);
 
+    void set();
     void reset();
 
   signals:
