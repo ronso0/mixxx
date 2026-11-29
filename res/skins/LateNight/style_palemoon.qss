@@ -1573,7 +1573,7 @@ WEffectSelector::item[effectEnabled="true"],
   /* Note: also affects effects list WEffectSelector::item
      overwrite that with WEffectSelector::item[effectEnabled="true"]
      see above */
-    color: black;
+    /*color: black;*/
   }
   #fadeModeCombobox:!editable,
   #fadeModeCombobox:!editable:on {
@@ -1621,7 +1621,8 @@ WEffectSelector::item[effectEnabled="true"],
   #DeckMini4 #TitleTextSmall,
   #DeckMini4 #ArtistTextSmall,
   #DeckMini4 #BpmTextSmall,
-  #DeckMini4 #KeyTextSmall[highlight="0"] {
+  #DeckMini4 #KeyTextSmall[highlight="0"],
+  WEffectSelector[effectEnabled="true"] {
   color: #85bdbb;
   }
   #Deck3 WStarRating, #DeckCompact3 WStarRating,
