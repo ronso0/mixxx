@@ -260,6 +260,7 @@ class LoopingControl : public EngineControl {
     ControlValueAtomic<LoopInfo> m_loopInfo;
     ControlValueAtomic<LoopInfo> m_prevLoopInfo;
     double m_prevLoopSize;
+    bool m_prevLoopWasActive;
     LoopInfo m_oldLoopInfo;
     bool m_prevLoopsizeChangeRequestWasInsideLoop;
     ControlValueAtomic<mixxx::audio::FramePos> m_currentPosition;

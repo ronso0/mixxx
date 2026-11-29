@@ -53,6 +53,7 @@ LoopingControl::LoopingControl(const QString& group,
           m_bAdjustingLoopOutOld(false),
           m_bLoopOutPressedWhileLoopDisabled(false),
           m_prevLoopSize(-1),
+          m_prevLoopWasActive(false),
           m_prevLoopsizeChangeRequestWasInsideLoop(false),
           m_trueTrackBeats(false) {
     m_currentPosition.setValue(mixxx::audio::kStartFramePos);
@@ -1485,6 +1486,7 @@ void LoopingControl::slotBeatLoopDeactivateRoll(BeatLoopingControl* pBeatLoopCon
 }
 
 void LoopingControl::storeLoopInfo() {
+    // Store only the regular loop
     if (m_bLoopRollActive || !m_activeLoopRolls.empty()) {
         return;
     }
@@ -1492,6 +1494,7 @@ void LoopingControl::storeLoopInfo() {
     LoopInfo loopInfo = m_loopInfo.getValue();
     if (loopInfo.startPosition.isValid() && loopInfo.endPosition.isValid()) {
         m_prevLoopInfo.setValue(loopInfo);
+        m_prevLoopWasActive = m_bLoopingEnabled;
     } else {
         // If we don't have a valid loop, yet, we store the current beatloop size.
         // This way this (default) value is available again for `beatloop_activate`
@@ -1499,6 +1502,7 @@ void LoopingControl::storeLoopInfo() {
         // Explicitly clear the last saved loop.
         m_prevLoopInfo.setValue(LoopInfo{});
         m_prevLoopSize = m_pCOBeatLoopSize->get();
+        m_prevLoopWasActive = false;
     }
 }
 
@@ -1509,7 +1513,7 @@ void LoopingControl::restoreLoopInfo() {
 
     LoopInfo prevLoopInfo = m_prevLoopInfo.getValue();
     if (prevLoopInfo.startPosition.isValid() && prevLoopInfo.endPosition.isValid()) {
-        setLoop(prevLoopInfo.startPosition, prevLoopInfo.endPosition, false);
+        setLoop(prevLoopInfo.startPosition, prevLoopInfo.endPosition, m_prevLoopWasActive);
         m_prevLoopInfo.setValue(LoopInfo{});
     } else {
         // This may happen when there was no loop set when we activated the
@@ -1521,6 +1525,7 @@ void LoopingControl::restoreLoopInfo() {
             m_pCOBeatLoopSize->setAndConfirm(m_prevLoopSize);
         }
     }
+    m_prevLoopWasActive = false;
 }
 
 void LoopingControl::clearActiveBeatLoop() {
@@ -1892,6 +1897,10 @@ void LoopingControl::slotBeatLoopRollActivate(double pressed) {
                 m_activeLoopRolls.clear();
             }
         } else {
+            // Check if loop_roll is already active
+            // -> restore state when loop_roll is deactivated
+            // = looproll inside active loop
+            // = allows funky tricks, never loses phase
             storeLoopInfo();
             m_pSlipEnabled->set(1.0);
             slotBeatLoop(m_pCOBeatLoopSize->get());
