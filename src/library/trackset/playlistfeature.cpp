@@ -42,7 +42,7 @@ PlaylistFeature::PlaylistFeature(Library* pLibrary, UserSettingsPointer pConfig)
     // construct child model
     std::unique_ptr<TreeItem> pRootItem = TreeItem::newRoot(this);
     m_pSidebarModel->setRootItem(std::move(pRootItem));
-    constructChildModel(kInvalidPlaylistId);
+    // constructChildModel(kInvalidPlaylistId);
 
     m_pShufflePlaylistAction = make_parented<QAction>(tr("Shuffle Playlist"), this);
     connect(m_pShufflePlaylistAction,
@@ -84,10 +84,11 @@ PlaylistFeature::PlaylistFeature(Library* pLibrary, UserSettingsPointer pConfig)
     if (okay && prepPlaylistId != kInvalidPlaylistId) {
         // Returns kInvalidPlaylistId on failure
         prepPlaylistId = m_playlistDao.togglePrepPlaylist(prepPlaylistId);
-        if (prepPlaylistId != kInvalidPlaylistId) {
-            updateChildModel(QSet<int>{prepPlaylistId});
-        }
+        // if (prepPlaylistId != kInvalidPlaylistId) {
+        //     updateChildModel(QSet<int>{prepPlaylistId});
+        // }
     }
+    constructChildModel(kInvalidPlaylistId);
 }
 
 QVariant PlaylistFeature::title() {
@@ -247,6 +248,8 @@ QList<BasePlaylistFeature::IdAndLabel> PlaylistFeature::createPlaylistLabels() {
     int countColumn = record.indexOf("count");
     int durationColumn = record.indexOf("durationSeconds");
 
+    int prepPlaylistId = m_playlistDao.getPrepPlaylistId();
+
     for (int row = 0; row < playlistTableModel.rowCount(); ++row) {
         int id =
                 playlistTableModel
@@ -267,7 +270,12 @@ QList<BasePlaylistFeature::IdAndLabel> PlaylistFeature::createPlaylistLabels() {
         BasePlaylistFeature::IdAndLabel idAndLabel;
         idAndLabel.id = id;
         idAndLabel.label = createPlaylistLabel(name, count, duration);
-        playlistLabels.append(idAndLabel);
+        if (prepPlaylistId != kInvalidPlaylistId &&
+                id == prepPlaylistId) {
+            playlistLabels.prepend(idAndLabel);
+        } else {
+            playlistLabels.append(idAndLabel);
+        }
     }
     return playlistLabels;
 }
@@ -380,19 +388,22 @@ void PlaylistFeature::slotTogglePrepPlaylist() {
         return;
     }
 
+    bool wasSelected = isChildIndexSelectedInSidebar(m_lastRightClickedIndex);
     // Update the sidebar model (Prep icon)
-    int prepPlaylistIdBefore = m_playlistDao.getPrepPlaylistId();
-    int prepPlaylistIdAfter = m_playlistDao.togglePrepPlaylist(playlistId);
-    QSet<int> prepPlaylistIdsBeforeAfter;
-    if (prepPlaylistIdBefore != kInvalidPlaylistId) {
-        prepPlaylistIdsBeforeAfter << prepPlaylistIdBefore;
+    // TODO is toggle, ie. setting same pl again unsets it (plId = -1)
+    // Adjust action name accordingly + crossed heart
+    int prepPlaylistId = m_playlistDao.togglePrepPlaylist(playlistId);
+    // Reconstruct, not just updateChildModel(allIds), in order to move the Prep playlist
+    // to the top -- or back to the position where it belongs (sorted a-z)
+    clearChildModel();
+    QModelIndex newIndex = constructChildModel(playlistId);
+    if (wasSelected && newIndex.isValid()) {
+        // reselect (former) Prep playlist
+        selectAndActivate(newIndex);
     }
-    if (prepPlaylistIdAfter != kInvalidPlaylistId) {
-        prepPlaylistIdsBeforeAfter << prepPlaylistIdAfter;
-    }
-    updateChildModel(prepPlaylistIdsBeforeAfter);
+
     // Store the id for the next session
-    m_pPlaylistTableModel->setModelSetting(kPrepPlaylistModelKey, prepPlaylistIdAfter);
+    m_pPlaylistTableModel->setModelSetting(kPrepPlaylistModelKey, prepPlaylistId);
 }
 
 /// Purpose: When inserting or removing playlists,
