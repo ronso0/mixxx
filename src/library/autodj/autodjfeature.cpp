@@ -19,11 +19,15 @@
 #include "util/clipboard.h"
 #include "util/defs.h"
 #include "util/dnd.h"
+#include "util/widgethelper.h"
 #include "widget/wlibrary.h"
 #include "widget/wlibrarysidebar.h"
 
 namespace {
 constexpr int kMaxRetrieveAttempts = 3;
+
+const QString kIconName = QStringLiteral("autodj");
+const QString kActiveIconName = QStringLiteral("autodj_active");
 
 int findOrCreateAutoDjPlaylistId(PlaylistDAO& playlistDAO) {
     int playlistId = playlistDAO.getPlaylistIdFromName(AUTODJ_TABLE);
@@ -42,7 +46,7 @@ int findOrCreateAutoDjPlaylistId(PlaylistDAO& playlistDAO) {
 AutoDJFeature::AutoDJFeature(Library* pLibrary,
         UserSettingsPointer pConfig,
         PlayerManagerInterface* pPlayerManager)
-        : LibraryFeature(pLibrary, pConfig, QStringLiteral("autodj")),
+        : LibraryFeature(pLibrary, pConfig, kIconName),
           m_pTrackCollection(pLibrary->trackCollectionManager()->internalCollection()),
           m_playlistDao(m_pTrackCollection->getPlaylistDAO()),
           m_iAutoDJPlaylistId(findOrCreateAutoDjPlaylistId(m_playlistDao)),
@@ -65,6 +69,12 @@ AutoDJFeature::AutoDJFeature(Library* pLibrary,
             this,
             &LibraryFeature::loadTrackToPlayer,
             Qt::QueuedConnection);
+
+    // update sidebar icon when state changed
+    connect(m_pAutoDJProcessor,
+            &AutoDJProcessor::autoDJStateChanged,
+            this,
+            &AutoDJFeature::slotStateChanged);
 
     m_playlistDao.setAutoDJProcessor(m_pAutoDJProcessor);
 
@@ -189,6 +199,20 @@ TreeItemModel* AutoDJFeature::sidebarModel() const {
     return m_pSidebarModel;
 }
 
+void AutoDJFeature::slotStateChanged() {
+    QString newIconName;
+    if (m_pAutoDJProcessor->getState() == AutoDJProcessor::AutoDJState::ADJ_DISABLED) {
+        newIconName = kIconName;
+    } else {
+        newIconName = kActiveIconName;
+    }
+    if (newIconName != iconName()) {
+        updateIcon(newIconName);
+        // Force-update the sidebar item
+        emit featureIsLoading(this, false);
+    }
+}
+
 void AutoDJFeature::activate() {
     //qDebug() << "AutoDJFeature::activate()";
     emit switchToView(m_viewName);
@@ -197,7 +221,8 @@ void AutoDJFeature::activate() {
 }
 
 void AutoDJFeature::clear() {
-    QMessageBox::StandardButton btn = QMessageBox::question(nullptr,
+    QMessageBox::StandardButton btn = QMessageBox::question(
+            mixxx::widgethelper::getSkinWidget(), // parent to apply skin styles
             tr("Confirmation Clear"),
             tr("Do you really want to remove all tracks from the Auto DJ queue?") +
                     tr("This can not be undone."),

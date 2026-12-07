@@ -85,6 +85,8 @@ DlgPrefWaveform::DlgPrefWaveform(
             tr("Filtered"), QVariant::fromValue(OverviewType::Filtered));
     waveformOverviewComboBox->addItem(tr("HSV"), QVariant::fromValue(OverviewType::HSV));
     waveformOverviewComboBox->addItem(tr("RGB"), QVariant::fromValue(OverviewType::RGB));
+    waveformOverviewComboBox->addItem(
+            tr("Stacked (RGB)"), QVariant::fromValue(OverviewType::StackedRGB));
     if (!ControlObject::exists(kOverviewTypeCfgKey)) {
         m_pTypeControl = std::make_unique<ControlPushButton>(kOverviewTypeCfgKey);
         m_pTypeControl->setStates(QMetaEnum::fromType<OverviewType>().keyCount());
@@ -158,6 +160,9 @@ DlgPrefWaveform::DlgPrefWaveform(
 
     // Adopt tr string from first GLSL hint
     requiresGLSLLabel2->setText(requiresGLSLLabel->text());
+
+    downBeatLengthSpinBox->setMinimum(WaveformWidgetFactory::downbeatLengthMin());
+    downBeatLengthSpinBox->setMaximum(WaveformWidgetFactory::downbeatLengthMax());
 
     // The GUI is not fully setup so connecting signals before calling
     // slotUpdate can generate rebootMixxxView calls.
@@ -297,6 +302,15 @@ DlgPrefWaveform::DlgPrefWaveform(
             QOverload<int>::of(&QComboBox::currentIndexChanged),
             this,
             &DlgPrefWaveform::slotSetUntilMarkTextHeightLimit);
+
+    connect(enableDownBeatCheckBox,
+            &QCheckBox::clicked,
+            this,
+            &DlgPrefWaveform::slotSetDownbeatEnabled);
+    connect(downBeatLengthSpinBox,
+            &QSpinBox::valueChanged,
+            this,
+            &DlgPrefWaveform::slotSetDownbeatLength);
 
 #ifdef __STEM__
     connect(stemReorderLayerOnChangedCheckBox,
@@ -480,6 +494,13 @@ void DlgPrefWaveform::slotUpdate() {
     enableWaveformGenerationWithAnalysis->setChecked(
             waveformSettings.waveformGenerationWithAnalysisEnabled());
     calculateCachedWaveformDiskUsage();
+
+    bool downbeatsEnabled = pFactory->getDownbeatsEnabled();
+    enableDownBeatCheckBox->setChecked(downbeatsEnabled);
+    downBeatLengthLabel->setEnabled(downbeatsEnabled);
+    downBeatLengthSpinBox->setEnabled(downbeatsEnabled);
+    int downbeatLength = pFactory->getDownbeatLength();
+    downBeatLengthSpinBox->setValue(downbeatLength);
 }
 
 void DlgPrefWaveform::slotApply() {
@@ -562,6 +583,10 @@ void DlgPrefWaveform::slotResetToDefaults() {
             WaveformWidgetFactory::kUntilMarkTextPointSizeDefault);
     untilMarkTextHeightLimitComboBox->setCurrentIndex(
             WaveformWidgetFactory::kUntilMarkTextHeightLimitDefaultIndex);
+
+    enableDownBeatCheckBox->setChecked(WaveformWidgetFactory::downbeatsEnabledDefault());
+    downBeatLengthSpinBox->setValue(WaveformWidgetFactory::downbeatLengthDefault());
+
 #ifdef __STEM__
     stemOpacitySpinBox->setValue(WaveformWidgetFactory::kStemOpacityDefault);
     stemOutlineOpacitySpinBox->setValue(
@@ -701,12 +726,18 @@ void DlgPrefWaveform::updateWaveformTypeOptions(bool useWaveform) {
     splitLeftRightCheckBox->setEnabled(useWaveform &&
             (supportedOptions &
                     allshader::WaveformRendererSignalBase::Option::SplitStereoSignal));
+    // Stacked waveform always supports stereo coloration, so auto-tick it
+    if (type == WaveformWidgetType::Stacked) {
+        splitLeftRightCheckBox->setChecked(true);
+    } else {
+        splitLeftRightCheckBox->setChecked(useWaveform &&
+                (supportedOptions &
+                        allshader::WaveformRendererSignalBase::Option::SplitStereoSignal));
+    }
+
     highDetailCheckBox->setEnabled(useWaveform && !qmlMode &&
             (supportedOptions &
                     allshader::WaveformRendererSignalBase::Option::HighDetail));
-    splitLeftRightCheckBox->setChecked(splitLeftRightCheckBox->isEnabled() &&
-            (currentOptions &
-                    allshader::WaveformRendererSignalBase::Option::SplitStereoSignal));
     highDetailCheckBox->setChecked(highDetailCheckBox->isEnabled() &&
             (currentOptions & allshader::WaveformRendererSignalBase::Option::HighDetail));
 #else
@@ -885,6 +916,17 @@ void DlgPrefWaveform::slotSetBeatGridAlpha(int alpha) {
     notifyQmlWaveformSettingsChanged();
 }
 
+void DlgPrefWaveform::slotSetDownbeatEnabled(bool enabled) {
+    slotSetDownbeatLength(downBeatLengthSpinBox->value());
+    WaveformWidgetFactory::instance()->setDownbeatsEnabled(enabled);
+    downBeatLengthLabel->setEnabled(enabled);
+    downBeatLengthSpinBox->setEnabled(enabled);
+}
+
+void DlgPrefWaveform::slotSetDownbeatLength(int downbeatLength) {
+    WaveformWidgetFactory::instance()->setDownbeatLength(downbeatLength);
+}
+
 void DlgPrefWaveform::slotSetPlayMarkerPosition(int position) {
     // QSlider works with integer values, so divide the percentage given by the
     // slider value by 100 to get a fraction of the waveform width.
@@ -922,8 +964,8 @@ void DlgPrefWaveform::slotSetUntilMarkTextHeightLimit(int index) {
 }
 
 #ifdef __STEM__
-void DlgPrefWaveform::slotStemOpacity(float value) {
-    WaveformWidgetFactory::instance()->setStemOpacity(value);
+void DlgPrefWaveform::slotStemOpacity(double value) {
+    WaveformWidgetFactory::instance()->setStemOpacity(static_cast<float>(value));
 }
 
 void DlgPrefWaveform::slotStemReorderOnChange(bool value) {

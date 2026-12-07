@@ -20,6 +20,16 @@
 #include "widget/wlibrarysidebar.h"
 #include "widget/wtracktableview.h"
 
+namespace {
+const QString kSetPrepPlaylistTitle = QObject::tr("Set as Quick Prep playlist");
+const QString kUnsetPrepPlaylistTitle = QObject::tr("Unset Quick Prep playlist");
+const QIcon kSetPrepPlaylistIcon(":/images/library/ic_heart_beige.svg");
+const QIcon kSetPrepPlaylistDisabledIcon(":/images/library/ic_heart_disabled.svg");
+const QIcon kUnsetPrepPlaylistIcon(":/images/library/ic_heart_beige_crossed.svg");
+
+const QString kPrepPlaylistModelKey(QStringLiteral("PrepPlaylistId"));
+} // anonymous namespace
+
 PlaylistFeature::PlaylistFeature(Library* pLibrary, UserSettingsPointer pConfig)
         : BasePlaylistFeature(pLibrary,
                   pConfig,
@@ -32,7 +42,7 @@ PlaylistFeature::PlaylistFeature(Library* pLibrary, UserSettingsPointer pConfig)
     // construct child model
     std::unique_ptr<TreeItem> pRootItem = TreeItem::newRoot(this);
     m_pSidebarModel->setRootItem(std::move(pRootItem));
-    constructChildModel(kInvalidPlaylistId);
+    // constructChildModel(kInvalidPlaylistId);
 
     m_pShufflePlaylistAction = make_parented<QAction>(tr("Shuffle Playlist"), this);
     connect(m_pShufflePlaylistAction,
@@ -59,10 +69,47 @@ PlaylistFeature::PlaylistFeature(Library* pLibrary, UserSettingsPointer pConfig)
             &QAction::triggered,
             this,
             &PlaylistFeature::slotDeleteAllUnlockedPlaylists);
+
+    m_pTogglePrepPlaylistAction = make_parented<QAction>(kSetPrepPlaylistTitle, this);
+    m_pTogglePrepPlaylistAction->setIcon(kSetPrepPlaylistIcon);
+    connect(m_pTogglePrepPlaylistAction,
+            &QAction::triggered,
+            this,
+            &PlaylistFeature::slotTogglePrepPlaylist);
+
+    // Restore the Prep playlist
+    const QString prepPlaylistIdStr = m_pPlaylistTableModel->getModelSetting(kPrepPlaylistModelKey);
+    bool okay = false;
+    int prepPlaylistId = prepPlaylistIdStr.toInt(&okay);
+    if (okay && prepPlaylistId != kInvalidPlaylistId) {
+        // Returns kInvalidPlaylistId on failure
+        prepPlaylistId = m_playlistDao.togglePrepPlaylist(prepPlaylistId);
+        // if (prepPlaylistId != kInvalidPlaylistId) {
+        //     updateChildModel(QSet<int>{prepPlaylistId});
+        // }
+    }
+    constructChildModel(kInvalidPlaylistId);
 }
 
 QVariant PlaylistFeature::title() {
     return tr("Playlists");
+}
+
+void PlaylistFeature::bindSidebarWidget(WLibrarySidebar* pSidebarWidget) {
+    BasePlaylistFeature::bindSidebarWidget(pSidebarWidget);
+    // Now we have a valid m_pSidebarWidget.
+    connect(m_pSidebarWidget,
+            &WLibrarySidebar::togglePrepPlaylist,
+            this,
+            [this]() {
+                // Check if the selected sidebar item is one of ours.
+                // If yes, adopt it as m_lastRightClickedIndex and
+                // toggle the prep playlist.
+                if (isChildIndexSelectedInSidebar(m_lastClickedIndex)) {
+                    m_lastRightClickedIndex = m_lastClickedIndex;
+                    slotTogglePrepPlaylist();
+                }
+            });
 }
 
 void PlaylistFeature::onRightClick(const QPoint& globalPos) {
@@ -90,14 +137,22 @@ void PlaylistFeature::onRightClickChild(
     bool locked = m_playlistDao.isPlaylistLocked(playlistId);
     m_pShufflePlaylistAction->setEnabled(!locked);
     m_pOrderByCurrentPosAction->setEnabled(!locked && isChildIndexSelectedInSidebar(index));
+    bool isPrepPlaylist = m_playlistDao.getPrepPlaylistId() == playlistId;
     m_pDeletePlaylistAction->setEnabled(!locked);
     m_pRenamePlaylistAction->setEnabled(!locked);
     m_pShufflePlaylistAction->setEnabled(!locked);
     m_pImportPlaylistAction->setEnabled(!locked);
 
+    m_pTogglePrepPlaylistAction->setText(
+            isPrepPlaylist ? kUnsetPrepPlaylistTitle : kSetPrepPlaylistTitle);
+    m_pTogglePrepPlaylistAction->setIcon(
+            isPrepPlaylist ? kUnsetPrepPlaylistIcon : kSetPrepPlaylistIcon);
+
     m_pLockPlaylistAction->setText(locked ? tr("Unlock") : tr("Lock"));
 
     QMenu menu(m_pSidebarWidget);
+    menu.addAction(m_pTogglePrepPlaylistAction);
+    menu.addSeparator();
     menu.addAction(m_pCreatePlaylistAction);
     menu.addSeparator();
     // TODO If playlist is selected and has more than one track selected
@@ -210,6 +265,8 @@ QList<BasePlaylistFeature::IdAndLabel> PlaylistFeature::createPlaylistLabels() {
     int countColumn = record.indexOf("count");
     int durationColumn = record.indexOf("durationSeconds");
 
+    int prepPlaylistId = m_playlistDao.getPrepPlaylistId();
+
     for (int row = 0; row < playlistTableModel.rowCount(); ++row) {
         int id =
                 playlistTableModel
@@ -230,7 +287,12 @@ QList<BasePlaylistFeature::IdAndLabel> PlaylistFeature::createPlaylistLabels() {
         BasePlaylistFeature::IdAndLabel idAndLabel;
         idAndLabel.id = id;
         idAndLabel.label = createPlaylistLabel(name, count, duration);
-        playlistLabels.append(idAndLabel);
+        if (prepPlaylistId != kInvalidPlaylistId &&
+                id == prepPlaylistId) {
+            playlistLabels.prepend(idAndLabel);
+        } else {
+            playlistLabels.append(idAndLabel);
+        }
     }
     return playlistLabels;
 }
@@ -337,6 +399,30 @@ void PlaylistFeature::slotDeleteAllUnlockedPlaylists() {
     m_playlistDao.deleteUnlockedPlaylists(std::move(ids));
 }
 
+void PlaylistFeature::slotTogglePrepPlaylist() {
+    int playlistId = playlistIdFromIndex(m_lastRightClickedIndex);
+    if (playlistId == kInvalidPlaylistId) {
+        return;
+    }
+
+    bool wasSelected = isChildIndexSelectedInSidebar(m_lastRightClickedIndex);
+    // Update the sidebar model (Prep icon)
+    // TODO is toggle, ie. setting same pl again unsets it (plId = -1)
+    // Adjust action name accordingly + crossed heart
+    int prepPlaylistId = m_playlistDao.togglePrepPlaylist(playlistId);
+    // Reconstruct, not just updateChildModel(allIds), in order to move the Prep playlist
+    // to the top -- or back to the position where it belongs (sorted a-z)
+    clearChildModel();
+    QModelIndex newIndex = constructChildModel(playlistId);
+    if (wasSelected && newIndex.isValid()) {
+        // reselect (former) Prep playlist
+        selectAndActivate(newIndex);
+    }
+
+    // Store the id for the next session
+    m_pPlaylistTableModel->setModelSetting(kPrepPlaylistModelKey, prepPlaylistId);
+}
+
 /// Purpose: When inserting or removing playlists,
 /// we require the sidebar model not to reset.
 /// This method queries the database and does dynamic insertion
@@ -377,19 +463,23 @@ QModelIndex PlaylistFeature::constructChildModel(int selectedId) {
 }
 
 void PlaylistFeature::decorateChild(gsl::strict_not_null<TreeItem*> item, int playlistId) {
-    if (m_playlistDao.isPlaylistLocked(playlistId)) {
-        item->setIcon(
-                QIcon(":/images/library/ic_library_locked_tracklist.svg"));
+    if (m_playlistDao.getPrepPlaylistId() == playlistId) {
+        // Note that this creates a stack of Prep and Lock icon
+        if (m_playlistDao.isPlaylistLocked(playlistId)) {
+            item->setIcon(QIcon(":/images/library/ic_heart_cyan_locked.svg"));
+        } else {
+            item->setIcon(QIcon(":/images/library/ic_heart_cyan.svg"));
+        }
+    } else if (m_playlistDao.isPlaylistLocked(playlistId)) {
+        item->setIcon(QIcon(":/images/library/ic_library_locked_tracklist.svg"));
     } else {
         item->setIcon(QIcon());
     }
 }
 
-void PlaylistFeature::slotPlaylistTableChanged(int playlistId) {
-    // qDebug() << "PlaylistFeature::slotPlaylistTableChanged() playlistId:" << playlistId;
-    enum PlaylistDAO::HiddenType type = m_playlistDao.getHiddenType(playlistId);
-    if (type != PlaylistDAO::PLHT_NOT_HIDDEN &&  // not a regular playlist
-            type != PlaylistDAO::PLHT_UNKNOWN) { // not a deleted playlist
+void PlaylistFeature::slotPlaylistTableChanged(int playlistId, PlaylistDAO::HiddenType type) {
+    // qDebug() << "PlaylistFeature::slotPlaylistTableChanged() playlistId:" << playlistId << type;
+    if (type != PlaylistDAO::PLHT_NOT_HIDDEN) { // not a regular playlist
         return;
     }
 
@@ -437,7 +527,7 @@ void PlaylistFeature::slotPlaylistTableRenamed(int playlistId, const QString& ne
     if (m_playlistDao.getHiddenType(playlistId) == PlaylistDAO::PLHT_NOT_HIDDEN) {
         // Maybe we need to re-sort the sidebar items, so call slotPlaylistTableChanged()
         // in order to rebuild the model, not just updateChildModel()
-        slotPlaylistTableChanged(playlistId);
+        slotPlaylistTableChanged(playlistId, PlaylistDAO::PLHT_NOT_HIDDEN);
     }
 }
 

@@ -1,5 +1,6 @@
 # Qt 6.10 requires minimum CMake 3.22: https://doc.qt.io/qt-6.10/cmake-supported-cmake-versions.html
-cmake_minimum_required(VERSION 3.22)
+# SignalSmith requires 3.24
+cmake_minimum_required(VERSION 3.24)
 # lint_cmake: -readability/wonkycase
 
 message(STATUS "CMAKE_VERSION: ${CMAKE_VERSION}")
@@ -404,6 +405,36 @@ if(DEFINED MIXXX_VCPKG_ROOT)
       CACHE STRING
       ""
     )
+  endif()
+endif()
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND DEFINED MIXXX_VCPKG_ROOT)
+  # The Linux buildenvs are built on the glibc-2.28 Rocky 8 floor.  A host with
+  # an older glibc cannot run them, so fail at configure time with a clear
+  # message instead of a confusing link or load error.  A newer host is fine:
+  # the glibc __exp_finite shims below cover the known case of linking the
+  # 2.28-built SoundTouch on a newer glibc.
+  set(MIXXX_BUILDENV_GLIBC_FLOOR 2.28)
+  execute_process(
+    COMMAND ldd --version
+    OUTPUT_VARIABLE MIXXX_LDD_VERSION
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+  )
+  if(MIXXX_LDD_VERSION MATCHES "GLIBC ([0-9]+\\.[0-9]+)")
+    set(MIXXX_HOST_GLIBC "${CMAKE_MATCH_1}")
+    if(MIXXX_HOST_GLIBC VERSION_LESS MIXXX_BUILDENV_GLIBC_FLOOR)
+      message(
+        FATAL_ERROR
+        "The vcpkg buildenv requires glibc ${MIXXX_BUILDENV_GLIBC_FLOOR}, "
+        "but the host provides ${MIXXX_HOST_GLIBC}. Build inside a container "
+        "matching the buildenv base (rockylinux:8) instead."
+      )
+    else()
+      message(
+        STATUS
+        "Host glibc ${MIXXX_HOST_GLIBC} >= buildenv floor ${MIXXX_BUILDENV_GLIBC_FLOOR}"
+      )
+    endif()
   endif()
 endif()
 
@@ -1214,6 +1245,15 @@ if(NOT MSVC)
       endif()
     endif()
   endif()
+  # cpu pinning / isolate support
+  find_program(CPUSET_EXECUTABLE "cset")
+  if(CPUSET_EXECUTABLE)
+    message(STATUS "Found cpuset: ${CPUSET_EXECUTABLE}")
+    set(CPUSET_FOUND TRUE)
+  else()
+    message(STATUS "Could NOT find cpuset (missing executable)")
+  endif()
+  message(STATUS "Support for cpu pinning / isolate: ${CPUSET_FOUND}")
 endif()
 
 if(CMAKE_VERSION VERSION_LESS "3.7.0")
@@ -1280,6 +1320,7 @@ add_library(
   src/controllers/controlpickermenu.cpp
   src/controllers/legacycontrollermappingfilehandler.cpp
   src/controllers/legacycontrollermapping.cpp
+  src/controllers/controllershareddata.cpp
   src/controllers/delegates/controldelegate.cpp
   src/controllers/delegates/midibytedelegate.cpp
   src/controllers/delegates/midichanneldelegate.cpp
@@ -1457,6 +1498,7 @@ add_library(
   src/library/basetrackcache.cpp
   src/library/basetracktablemodel.cpp
   src/library/browse/browsefeature.cpp
+  src/library/browse/browselibrarytablemodel.cpp
   src/library/browse/browsetablemodel.cpp
   src/library/browse/browsethread.cpp
   src/library/browse/foldertreemodel.cpp
@@ -1529,9 +1571,11 @@ add_library(
   src/library/searchqueryparser.cpp
   src/library/serato/seratofeature.cpp
   src/library/serato/seratoplaylistmodel.cpp
+  src/library/sidebaritemdelegate.cpp
   src/library/sidebarmodel.cpp
   src/library/starrating.cpp
   src/library/tabledelegates/bpmdelegate.cpp
+  src/library/tabledelegates/cachedtableitemdelegate.cpp
   src/library/tabledelegates/checkboxdelegate.cpp
   src/library/tabledelegates/colordelegate.cpp
   src/library/tabledelegates/coverartdelegate.cpp
@@ -1708,6 +1752,7 @@ add_library(
   src/util/color/colorpalette.cpp
   src/util/color/predefinedcolorpalettes.cpp
   src/util/console.cpp
+  src/util/cpupinning.cpp
   src/util/db/dbconnection.cpp
   src/util/db/dbconnectionpool.cpp
   src/util/db/dbconnectionpooled.cpp
@@ -2614,6 +2659,13 @@ if(NOT ANDROID)
     DESTINATION "${MIXXX_INSTALL_DATADIR}"
   )
 
+  # Script for cpu pinning of the engine thread
+  install(
+    FILES tools/mixxx-isolate.py
+    DESTINATION "${MIXXX_INSTALL_BINDIR}"
+    RENAME "mixxx-isolate"
+  )
+
   # Controller mappings
   install(
     DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/res/controllers"
@@ -2673,20 +2725,66 @@ install(
     "${CMAKE_CURRENT_SOURCE_DIR}/res/Mixxx-Keyboard-Shortcuts.pdf"
   DESTINATION "${MIXXX_INSTALL_DOCDIR}"
 )
+# Ship the manual PDF.  Package builds enable DOWNLOAD_MANUAL to fetch the
+# manual for the release; local builds leave it off and ship none unless
+# res/Mixxx-Manual.pdf is present, which may be older.  Resolve the manual
+# before the install rule so a download is packaged, and keep it in the build
+# tree (renaming into the source tree fails across filesystems).
+option(DOWNLOAD_MANUAL "Download Manual PDF from Mixxx website" OFF)
+set(MIXXX_MANUAL_PDF "")
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/res/Mixxx-Manual.pdf")
-  install(
-    FILES "${CMAKE_CURRENT_SOURCE_DIR}/res/Mixxx-Manual.pdf"
-    DESTINATION "${MIXXX_INSTALL_DOCDIR}"
-  )
+  set(MIXXX_MANUAL_PDF "${CMAKE_CURRENT_SOURCE_DIR}/res/Mixxx-Manual.pdf")
+elseif(DOWNLOAD_MANUAL)
+  set(MIXXX_MANUAL_PDF "${CMAKE_CURRENT_BINARY_DIR}/res/Mixxx-Manual.pdf")
+  if(NOT EXISTS "${MIXXX_MANUAL_PDF}")
+    set(
+      MANUAL_URL
+      "https://downloads.mixxx.org/manual/${CMAKE_PROJECT_VERSION_MAJOR}.${CMAKE_PROJECT_VERSION_MINOR}/mixxx-manual-${CMAKE_PROJECT_VERSION_MAJOR}.${CMAKE_PROJECT_VERSION_MINOR}-en.pdf"
+    )
+    message(STATUS "Downloading manual from ${MANUAL_URL}...")
+    file(
+      DOWNLOAD "${MANUAL_URL}"
+      "${MIXXX_MANUAL_PDF}.part"
+      SHOW_PROGRESS
+      STATUS MANUAL_PDF_DOWNLOAD
+      TLS_VERIFY ON
+    )
+    list(GET MANUAL_PDF_DOWNLOAD 0 MANUAL_PDF_DOWNLOAD_ERROR)
+    if(NOT MANUAL_PDF_DOWNLOAD_ERROR EQUAL 0)
+      list(GET MANUAL_PDF_DOWNLOAD 1 MANUAL_PDF_DOWNLOAD_MESSAGE)
+      message(
+        FATAL_ERROR
+        "Manual PDF download failed with: "
+        "${MANUAL_PDF_DOWNLOAD_MESSAGE} Code: ${MANUAL_PDF_DOWNLOAD_ERROR}. "
+        "Either download it yourself and move it to "
+        "'${CMAKE_CURRENT_SOURCE_DIR}/res/Mixxx-Manual.pdf' or "
+        "reconfigure with -DDOWNLOAD_MANUAL=OFF to build without included "
+        "manual."
+      )
+    endif()
+    file(RENAME "${MIXXX_MANUAL_PDF}.part" "${MIXXX_MANUAL_PDF}")
+  endif()
+endif()
+if(MIXXX_MANUAL_PDF)
+  install(FILES "${MIXXX_MANUAL_PDF}" DESTINATION "${MIXXX_INSTALL_DOCDIR}")
 endif()
 
 # Additional Linux-only files
 if(UNIX AND NOT APPLE)
-  # .desktop file for KDE/GNOME menu
-  install(
-    FILES "${CMAKE_CURRENT_SOURCE_DIR}/res/linux/org.mixxx.Mixxx.desktop"
-    DESTINATION "${CMAKE_INSTALL_DATADIR}/applications"
-  )
+  # .desktop file for KDE/GNOME menu.  The AppImage ships its own AppImage-
+  # adjusted desktop file (Exec=mixxx, Icon=mixxx-512), so skip this one there
+  # to avoid installing two desktop files with the same name.
+  if(NOT MIXXX_APPIMAGE)
+    install(
+      FILES "${CMAKE_CURRENT_SOURCE_DIR}/res/linux/org.mixxx.Mixxx.desktop"
+      DESTINATION "${CMAKE_INSTALL_DATADIR}/applications"
+    )
+  endif()
+
+  # AppImage-specific install rules (desktop file, shared libraries).
+  if(MIXXX_APPIMAGE)
+    include("${CMAKE_CURRENT_SOURCE_DIR}/packaging/appimage/appimage.cmake")
+  endif()
 
   # AppImage-specific install rules (desktop file, shared libraries).
   if(MIXXX_APPIMAGE)
@@ -2701,11 +2799,15 @@ if(UNIX AND NOT APPLE)
     PATTERN ic_mixxx.ico EXCLUDE
   )
 
-  # .metainfo.xml file for KDE/GNOME AppStream initiative
-  install(
-    FILES "${CMAKE_CURRENT_SOURCE_DIR}/res/linux/org.mixxx.Mixxx.metainfo.xml"
-    DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/metainfo"
-  )
+  # .metainfo.xml file for KDE/GNOME AppStream initiative.  The AppImage ships
+  # the same metadata as org.mixxx.Mixxx.appdata.xml (see appimage.cmake), so
+  # skip this copy there to avoid a duplicate install.
+  if(NOT MIXXX_APPIMAGE)
+    install(
+      FILES "${CMAKE_CURRENT_SOURCE_DIR}/res/linux/org.mixxx.Mixxx.metainfo.xml"
+      DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/metainfo"
+    )
+  endif()
 
   option(
     INSTALL_USER_UDEV_RULES
@@ -2883,8 +2985,20 @@ if(FFMPEG)
       __STDC_LIMIT_MACROS
       __STDC_FORMAT_MACROS
   )
-
-  target_link_libraries(mixxx-lib PRIVATE FFmpeg::FFmpeg)
+  # Static FFmpeg libraries have circular cross-references (e.g. libavformat
+  # references libavcodec); wrap the resolved library paths in a single
+  # LINK_GROUP:RESCAN so the GNU linker resolves them.  fdk-aac (for a
+  # static libavcodec built with --enable-libfdk-aac) is added by
+  # FindFFmpeg.cmake above; a static libavcodec built with --enable-libopus
+  # is resolved via the Opus targets linked below.
+  if(UNIX AND NOT APPLE AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.24)
+    target_link_libraries(
+      mixxx-lib
+      PRIVATE "$<LINK_GROUP:RESCAN,${FFmpeg_LIBRARIES}>"
+    )
+  else()
+    target_link_libraries(mixxx-lib PRIVATE "${FFmpeg_LIBRARIES}")
+  endif()
   target_include_directories(mixxx-lib PUBLIC "${FFmpeg_INCLUDE_DIRS}")
 endif()
 
@@ -2943,6 +3057,7 @@ if(BUILD_TESTING)
     src/test/controller_mapping_settings_test.cpp
     src/test/controllers/controller_columnid_regression_test.cpp
     src/test/controllerscriptenginelegacy_test.cpp
+    src/test/controllershareddata_test.cpp
     src/test/controlobjecttest.cpp
     src/test/controlobjectaliastest.cpp
     src/test/controlobjectscripttest.cpp
@@ -2984,7 +3099,6 @@ if(BUILD_TESTING)
     src/test/looping_control_test.cpp
     src/test/main.cpp
     src/test/mathutiltest.cpp
-    src/test/matrixapitest.cpp
     src/test/metadatatest.cpp
     #TODO: make this build again
     #src/test/metaknob_link_test.cpp
@@ -3006,7 +3120,6 @@ if(BUILD_TESTING)
     src/test/rgbcolor_test.cpp
     src/test/rotary_test.cpp
     src/test/samplebuffertest.cpp
-    src/test/savitzkygolaytest.cpp
     src/test/schemamanager_test.cpp
     src/test/searchqueryparsertest.cpp
     src/test/seratobeatgridtest.cpp
@@ -3103,7 +3216,7 @@ if(BUILD_TESTING)
   set_target_properties(mixxx-test PROPERTIES AUTOMOC ON)
   target_link_libraries(
     mixxx-test
-    PRIVATE mixxx-lib mixxx-gitinfostore mixxx-xwax GTest::gtest GTest::gmock
+    PRIVATE mixxx-lib mixxx-gitinfostore GTest::gtest GTest::gmock
   )
 
   if(BUILD_BENCH)
@@ -3168,42 +3281,6 @@ endif() # BUILD_TESTING
 # library. Doing this would require initialization using Q_INIT_RESOURCE()
 # calls that are not present at the moment. Further information can be found
 # at: https://doc.qt.io/qt5/resources.html#using-resources-in-a-library
-option(DOWNLOAD_MANUAL "Download Manual PDF from Mixxx website" OFF)
-if(
-  DOWNLOAD_MANUAL
-  AND NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/res/Mixxx-Manual.pdf"
-)
-  set(
-    MANUAL_URL
-    "https://downloads.mixxx.org/manual/${CMAKE_PROJECT_VERSION_MAJOR}.${CMAKE_PROJECT_VERSION_MINOR}/mixxx-manual-${CMAKE_PROJECT_VERSION_MAJOR}.${CMAKE_PROJECT_VERSION_MINOR}-en.pdf"
-  )
-  message(STATUS "Downloading manual from ${MANUAL_URL}...")
-  file(
-    DOWNLOAD "${MANUAL_URL}"
-    "${CMAKE_CURRENT_BINARY_DIR}/res/Mixxx-Manual.pdf"
-    SHOW_PROGRESS
-    STATUS MANUAL_PDF_DOWNLOAD
-    TLS_VERIFY ON
-  )
-  list(GET MANUAL_PDF_DOWNLOAD 0 MANUAL_PDF_DOWNLOAD_ERROR)
-  if(NOT MANUAL_PDF_DOWNLOAD_ERROR EQUAL 0)
-    list(GET MANUAL_PDF_DOWNLOAD 1 MANUAL_PDF_DOWNLOAD_MESSGAE)
-    message(
-      FATAL_ERROR
-      "Manual PDF download failed with: "
-      "${MANUAL_PDF_DOWNLOAD_MESSGAE} Code: ${MANUAL_PDF_DOWNLOAD_ERROR}. "
-      "Either download it yourself and move it to "
-      "'${CMAKE_CURRENT_SOURCE_DIR}/res/Mixxx-Manual.pdf' or "
-      "reconfigure with -DDOWNLOAD_MANUAL=OFF to build without included "
-      "manual."
-    )
-  endif()
-  file(
-    RENAME "${CMAKE_CURRENT_BINARY_DIR}/res/Mixxx-Manual.pdf"
-    "${CMAKE_CURRENT_SOURCE_DIR}/res/Mixxx-Manual.pdf"
-  )
-endif()
-
 target_sources(mixxx PRIVATE res/mixxx.qrc)
 set_target_properties(mixxx PROPERTIES AUTORCC ON)
 if(BUILD_TESTING)
@@ -3458,6 +3535,7 @@ if(ENGINEPRIME)
       BUILD_COMMAND ${CMAKE_COMMAND} --build . --target DjInterop
       BUILD_BYPRODUCTS <INSTALL_DIR>/${DJINTEROP_LIBRARY}
       EXCLUDE_FROM_ALL TRUE
+      BUILD_JOB_SERVER_AWARE TRUE
     )
 
     # Since we have built libdjinterop from sources as a static library, its
@@ -3611,6 +3689,7 @@ if(KEYFINDER)
       BUILD_COMMAND ${CMAKE_COMMAND} --build .
       BUILD_BYPRODUCTS <INSTALL_DIR>/${KeyFinder_LIBRARY}
       EXCLUDE_FROM_ALL TRUE
+      BUILD_JOB_SERVER_AWARE TRUE
     )
 
     # This is a bit of a hack to make sure that the include directory actually
@@ -3653,6 +3732,57 @@ if(KEYFINDER)
 
   target_sources(mixxx-lib PRIVATE src/analyzer/plugins/analyzerkeyfinder.cpp)
   target_compile_definitions(mixxx-lib PUBLIC __KEYFINDER__)
+endif()
+
+# SignalSmith
+option(
+  SIGNALSMITH
+  "Enable the SignalSmith Stretch engine for pitch-bending (experimental)"
+  OFF
+)
+if(SIGNALSMITH)
+  set(
+    SIGNALSMITH_INSTALL_DIR
+    "${CMAKE_CURRENT_BINARY_DIR}/lib/signalsmith-install"
+  )
+  ExternalProject_Add(
+    signalsmith-stretch
+    GIT_REPOSITORY
+      "https://github.com/Signalsmith-Audio/signalsmith-stretch.git"
+    GIT_TAG "57b93f4e9206a089a45387eaa39bdc9f310d3308"
+    PREFIX "signalsmith-stretch"
+    INSTALL_DIR "${SIGNALSMITH_INSTALL_DIR}"
+    LIST_SEPARATOR "|"
+    CMAKE_ARGS
+      -DCMAKE_SKIP_INSTALL_ALL_DEPENDENCY=ON
+      -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}
+      -DCMAKE_INSTALL_PREFIX:PATH=<INSTALL_DIR>
+      -DCMAKE_PREFIX_PATH=${PIPE_DELIMITED_CMAKE_PREFIX_PATH}
+      -$<IF:$<BOOL:${CMAKE_TOOLCHAIN_FILE}>,D,U>CMAKE_TOOLCHAIN_FILE:PATH=${CMAKE_TOOLCHAIN_FILE}
+      -$<IF:$<BOOL:${CMAKE_OSX_DEPLOYMENT_TARGET}>,D,U>CMAKE_OSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}
+      -$<IF:$<BOOL:${CMAKE_OSX_ARCHITECTURES}>,D,U>CMAKE_OSX_ARCHITECTURES=${CMAKE_OSX_ARCHITECTURES}
+      -$<IF:$<BOOL:${CMAKE_ANDROID_NDK}>,D,U>CMAKE_ANDROID_NDK=${CMAKE_ANDROID_NDK}
+      -DCMAKE_SYSTEM_PROCESSOR=${CMAKE_SYSTEM_PROCESSOR}
+      -DCMAKE_SYSTEM_NAME=${CMAKE_SYSTEM_NAME}
+    BUILD_COMMAND ${CMAKE_COMMAND} --build .
+    INSTALL_COMMAND ""
+    EXCLUDE_FROM_ALL TRUE
+    BUILD_JOB_SERVER_AWARE TRUE
+  )
+
+  add_dependencies(mixxx-lib signalsmith-stretch)
+  target_include_directories(
+    mixxx-lib
+    SYSTEM
+    PUBLIC
+      "${CMAKE_CURRENT_BINARY_DIR}/signalsmith-stretch/src/signalsmith-stretch-build/_deps/signalsmith-linear-src/include/"
+      "${CMAKE_CURRENT_BINARY_DIR}/signalsmith-stretch/src/signalsmith-stretch/"
+  )
+  target_sources(
+    mixxx-lib
+    PRIVATE src/engine/bufferscalers/enginebufferscalesignalsmith.cpp
+  )
+  target_compile_definitions(mixxx-lib PUBLIC __SIGNALSMITH__)
 endif()
 
 # FLAC
@@ -4144,6 +4274,10 @@ if(QML)
     DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/res/qml"
     DESTINATION "${MIXXX_INSTALL_DATADIR}"
   )
+
+  if(SIGNALSMITH)
+    target_compile_definitions(mixxx-qml-lib PUBLIC __SIGNALSMITH__)
+  endif()
 endif()
 
 option(DEBUG_ASSERTIONS_FATAL "Fail if debug become true assertions" OFF)
@@ -4919,6 +5053,25 @@ endif()
 find_package(SoundTouch 2.1.2 REQUIRED)
 target_link_libraries(mixxx-lib PRIVATE SoundTouch::SoundTouch)
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND DEFINED MIXXX_VCPKG_ROOT)
+  # The Linux buildenv links SoundTouch built on the glibc-2.28 floor with
+  # -ffast-math, whose __exp_finite/__exp2_finite symbols glibc >= 2.31 hides.
+  # Provide them in the executables that pull SoundTouch in, as object files so
+  # they are always in the link regardless of static archive order (mixxx-lib.a
+  # is scanned before libSoundTouch.a, so an archive member would be missed).
+  # Skip the precompiled header, a C++ header that would break the C source's
+  # build rule.  Gate on the buildenv so this can be removed once the buildenv
+  # is retired.
+  set_source_files_properties(
+    src/util/compatibility/glibc_compat.c
+    PROPERTIES SKIP_PRECOMPILE_HEADERS ON
+  )
+  target_sources(mixxx PRIVATE src/util/compatibility/glibc_compat.c)
+  if(TARGET mixxx-test)
+    target_sources(mixxx-test PRIVATE src/util/compatibility/glibc_compat.c)
+  endif()
+endif()
+
 # TagLib
 find_package(TagLib 1.11 REQUIRED)
 target_link_libraries(mixxx-lib PUBLIC TagLib::TagLib)
@@ -5507,6 +5660,15 @@ if(VINYLCONTROL)
       lib/xwax/fmatrix.c
   )
   target_include_directories(mixxx-xwax SYSTEM PUBLIC lib/xwax)
+  if(BUILD_TESTING)
+    target_sources(
+      mixxx-test
+      PRIVATE
+        src/test/matrixapitest.cpp
+        src/test/vinylcontrolxwaxsavitzkygolaytest.cpp
+    )
+    target_link_libraries(mixxx-test PRIVATE mixxx-xwax)
+  endif()
   target_link_libraries(mixxx-lib PRIVATE mixxx-xwax)
 endif()
 
@@ -5533,6 +5695,15 @@ if(QML)
   target_compile_definitions(mixxx-qml-lib PRIVATE rendergraph=rendergraph_sg)
   target_compile_definitions(mixxx-qml-lib PRIVATE __SCENEGRAPH__)
   target_compile_definitions(mixxx-qml-lib PRIVATE allshader=allshader_sg)
+  if(SIGNALSMITH)
+    target_include_directories(
+      mixxx-qml-lib
+      SYSTEM
+      PUBLIC
+        "${CMAKE_CURRENT_BINARY_DIR}/signalsmith-stretch/src/signalsmith-stretch-build/_deps/signalsmith-linear-src/include/"
+        "${CMAKE_CURRENT_BINARY_DIR}/signalsmith-stretch/src/signalsmith-stretch/"
+    )
+  endif()
 endif()
 
 # WavPack audio file support

@@ -21,6 +21,7 @@ class DlgTrackInfo;
 class ExternalTrackCollection;
 class Library;
 class WTrackMenu;
+class WTrackTableViewHeader;
 
 class WTrackTableView : public WLibraryTableView {
     Q_OBJECT
@@ -63,6 +64,7 @@ class WTrackTableView : public WLibraryTableView {
     void setSelectedTracks(const QList<TrackId>& tracks);
     TrackId getCurrentTrackId() const;
     bool setCurrentTrackId(const TrackId& trackId, int column = 0, bool scrollToTrack = false);
+    void selectPinnedTrack(const TrackId& id);
 
     void addToAutoDJBottom();
     void addToAutoDJTop();
@@ -172,7 +174,6 @@ class WTrackTableView : public WLibraryTableView {
 
     void paintEvent(QPaintEvent* e) override;
 
-    void enableCachedOnly();
     void selectionChanged(const QItemSelection &selected,
                           const QItemSelection &deselected) override;
 
@@ -198,6 +199,7 @@ class WTrackTableView : public WLibraryTableView {
     Library* const m_pLibrary;
 
     // Context menu container
+    parented_ptr<WTrackTableViewHeader> m_pHeader;
     parented_ptr<WTrackMenu> m_pTrackMenu;
 
     const double m_backgroundColorOpacity;
@@ -207,10 +209,9 @@ class WTrackTableView : public WLibraryTableView {
     QColor m_dropIndicatorColor;
     bool m_sorting;
 
-    // Control the delay to load a cover art.
+    // Delays trackSelected() until the user stopped scrolling or selecting
     mixxx::Duration m_lastUserAction;
     bool m_selectionChangedSinceLastGuiTick;
-    bool m_loadCachedOnly;
 
     ControlProxy* m_pCOTGuiTick;
     ControlProxy* m_pKeyNotation;

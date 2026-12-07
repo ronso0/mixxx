@@ -2,12 +2,14 @@
 
 #include <QKeyEvent>
 #include <QMutexLocker>
+#include <QTextDocument>
 #include <QtDebug>
 
 #include "library/libraryview.h"
 #include "moc_wlibrary.cpp"
 #include "skin/legacy/skincontext.h"
 #include "util/math.h"
+#include "widget/wlibrarytextbrowser.h"
 #include "widget/wtracktableview.h"
 
 WLibrary::WLibrary(QWidget* parent)
@@ -33,6 +35,14 @@ void WLibrary::setup(const QDomNode& node, const SkinContext& context) {
             kMaxTrackTableBackgroundColorOpacity);
 
     m_overviewSignalColors.setup(node, context);
+}
+void WLibrary::setFeaturePageFont(const QFont& font) {
+    for (int i = 0; i < count(); ++i) {
+        auto* pBrowser = qobject_cast<WLibraryTextBrowser*>(widget(i));
+        if (pBrowser) {
+            pBrowser->document()->setDefaultFont(font);
+        }
+    }
 }
 
 bool WLibrary::registerView(const QString& name, QWidget* pView) {
@@ -167,8 +177,9 @@ bool WLibrary::event(QEvent* pEvent) {
 }
 
 void WLibrary::keyPressEvent(QKeyEvent* pEvent) {
-    if (pEvent->key() == Qt::Key_Left && pEvent->modifiers() & Qt::ControlModifier) {
-        emit setLibraryFocus(FocusWidget::Sidebar);
-    }
+    // ronso0: disabled moving current index in tracks table with Ctrl + Left/Right
+    // if (pEvent->key() == Qt::Key_Left && pEvent->modifiers() & Qt::ControlModifier) {
+    //     emit setLibraryFocus(FocusWidget::Sidebar);
+    // }
     QStackedWidget::keyPressEvent(pEvent);
 }

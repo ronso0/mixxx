@@ -22,6 +22,9 @@
 #ifdef __RUBBERBAND__
 #include "engine/bufferscalers/enginebufferscalerubberband.h"
 #endif
+#ifdef __SIGNALSMITH__
+#include "engine/bufferscalers/enginebufferscalesignalsmith.h"
+#endif
 
 //for the writer
 #ifdef __SCALER_DEBUG__
@@ -90,6 +93,10 @@ class EngineBuffer : public EngineObject {
         RubberBandFiner = 2,
         RubberBandR3ShortWindow = 3,
 #endif
+#ifdef __SIGNALSMITH__
+        SignalSmithDefault = 4,
+        SignalSmithCheaper = 5,
+#endif
     };
     Q_ENUM(KeylockEngine);
 
@@ -100,6 +107,10 @@ class EngineBuffer : public EngineObject {
             KeylockEngine::RubberBandFaster,
             KeylockEngine::RubberBandFiner,
             KeylockEngine::RubberBandR3ShortWindow,
+#endif
+#ifdef __SIGNALSMITH__
+            KeylockEngine::SignalSmithDefault,
+            KeylockEngine::SignalSmithCheaper,
 #endif
     };
 
@@ -191,6 +202,12 @@ class EngineBuffer : public EngineObject {
             }
             [[fallthrough]];
 #endif
+#ifdef __SIGNALSMITH__
+        case KeylockEngine::SignalSmithCheaper:
+            return tr("Signalsmith Stretch (Cheaper)");
+        case KeylockEngine::SignalSmithDefault:
+            return tr("Signalsmith Stretch (Default)");
+#endif
         default:
 #ifdef __RUBBERBAND__
             return tr("Unknown, using Rubberband (fast, medium quality)");
@@ -210,6 +227,11 @@ class EngineBuffer : public EngineObject {
         case KeylockEngine::RubberBandFiner:
         case KeylockEngine::RubberBandR3ShortWindow:
             return EngineBufferScaleRubberBand::isEngineFinerAvailable();
+#endif
+#ifdef __SIGNALSMITH__
+        case KeylockEngine::SignalSmithDefault:
+        case KeylockEngine::SignalSmithCheaper:
+            return true;
 #endif
         default:
             return false;
@@ -472,6 +494,9 @@ class EngineBuffer : public EngineObject {
 #ifdef __RUBBERBAND__
     EngineBufferScaleRubberBand* m_pScaleRB;
 #endif
+#ifdef __SIGNALSMITH__
+    EngineBufferScaleSignalSmith* m_pScaleSignalSmith;
+#endif
 
     // Indicates whether the scaler has changed since the last process()
     bool m_bScalerChanged;
@@ -494,6 +519,7 @@ class EngineBuffer : public EngineObject {
     // Is true if the previous buffer was silent due to pausing
     QAtomicInt m_iTrackLoading;
     bool m_bPlayAfterLoading;
+    bool m_bPpreSlipPlay;
     // Records the sample rate so we can detect when it changes. Initialized to
     // 0 to guarantee we see a change on the first callback.
     mixxx::audio::SampleRate m_sampleRate;

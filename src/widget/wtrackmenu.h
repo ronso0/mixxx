@@ -111,10 +111,16 @@ class WTrackMenu : public QMenu {
     // WARNING: This function hides non-virtual QMenu::popup().
     // This has been done on purpose to ensure menu doesn't popup without loaded track(s).
     void popup(const QPoint& pos, QAction* at = nullptr);
-    void slotShowDlgTrackInfo();
+    void slotShowDlgTrackInfo(bool findReplaceMode = false);
+    void slotPinTrack();
     // Library management
+    void clearComments() {
+        slotClearComment();
+    }
     void slotRemoveFromDisk();
     const QString getDeckGroup() const;
+
+    void keyPressEvent(QKeyEvent* pEvent) override;
 
   signals:
 #ifdef __STEM__
@@ -137,13 +143,14 @@ class WTrackMenu : public QMenu {
     void slotSelectInLibrary();
 
     // Track rating
-    void slotSetRating(int rating);
+    void slotSetRating(int rating, bool close = true);
 
     // Row color
     void slotColorPicked(const mixxx::RgbColor::optional_t& color);
 
     // Reset
     void slotClearBeats();
+    void slotResetPlayedState();
     void slotClearPlayCount();
     void slotClearRating();
     void slotClearComment();
@@ -325,8 +332,14 @@ class WTrackMenu : public QMenu {
     parented_ptr<QAction> m_pPurgeAct;
     parented_ptr<QAction> m_pRemoveFromDiskAct;
 
+    // Pin loaded/selected Track
+    parented_ptr<QAction> m_pPinTrackAct;
+
     // Show track-editor action
     parented_ptr<QAction> m_pPropertiesAct;
+
+    // Bitrate text action, no-op
+    parented_ptr<QAction> m_pBitrateAction;
 
     // Open file in default file browser
     parented_ptr<QAction> m_pFileBrowserAct;
@@ -361,6 +374,7 @@ class WTrackMenu : public QMenu {
 
     // Clear track metadata actions
     parented_ptr<QAction> m_pClearBeatsAction;
+    parented_ptr<QAction> m_pClearPlayedAction;
     parented_ptr<QAction> m_pClearPlayCountAction;
     parented_ptr<QAction> m_pClearRatingAction;
     parented_ptr<QAction> m_pClearMainCueAction;
@@ -370,6 +384,7 @@ class WTrackMenu : public QMenu {
     parented_ptr<QAction> m_pClearLoopsAction;
     parented_ptr<QAction> m_pClearWaveformAction;
     parented_ptr<QAction> m_pClearCommentAction;
+    parented_ptr<QAction> m_pClearCoverAction;
     parented_ptr<QAction> m_pClearKeyAction;
     parented_ptr<QAction> m_pClearReplayGainAction;
     parented_ptr<QAction> m_pClearAllMetadataAction;

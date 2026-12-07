@@ -109,13 +109,27 @@ void BaseTrackTableModel::setKeyColorPalette(const ColorPalette& palette) {
     s_keyColorPalette = palette;
 }
 
+bool BaseTrackTableModel::s_bApplyTrackColor =
+        kApplyTrackColorDefault;
+
+// static
+void BaseTrackTableModel::setApplyTrackColor(bool apply) {
+    s_bApplyTrackColor = apply;
+}
+
 bool BaseTrackTableModel::s_bApplyPlayedTrackColor =
         kApplyPlayedTrackColorDefault;
+
+QColor BaseTrackTableModel::s_trackPlayedColor =
+        QColor(WTrackTableView::kDefaultTrackPlayedColor);
 
 // static
 void BaseTrackTableModel::setApplyPlayedTrackColor(bool apply) {
     s_bApplyPlayedTrackColor = apply;
 }
+
+QList<ColumnCache::Column> BaseTrackTableModel::s_dimColumns =
+        QList<ColumnCache::Column>{};
 
 const QString BaseTrackTableModel::kDateFormatDefault = QString();
 QString BaseTrackTableModel::s_dateFormat = BaseTrackTableModel::kDateFormatDefault;
@@ -150,6 +164,11 @@ void BaseTrackTableModel::slotEmitDataChangedForDateColumns() {
     }
 }
 
+// static
+void BaseTrackTableModel::setDimColumns(const QList<ColumnCache::Column>& columns) {
+    s_dimColumns = columns;
+};
+
 BaseTrackTableModel::BaseTrackTableModel(
         QObject* parent,
         TrackCollectionManager* pTrackCollectionManager,
@@ -159,7 +178,6 @@ BaseTrackTableModel::BaseTrackTableModel(
           m_pTrackCollectionManager(pTrackCollectionManager),
           m_previewDeckGroup(PlayerManager::groupForPreviewDeck(0)),
           m_backgroundColorOpacity(WLibrary::kDefaultTrackTableBackgroundColorOpacity),
-          m_trackPlayedColor(QColor(WTrackTableView::kDefaultTrackPlayedColor)),
           m_trackMissingColor(QColor(WTrackTableView::kDefaultTrackMissingColor)) {
     connect(&pTrackCollectionManager->internalCollection()->getTrackDAO(),
             &TrackDAO::tracksRemoved,
@@ -380,12 +398,12 @@ QAbstractItemDelegate* BaseTrackTableModel::delegateForColumn(
     m_backgroundColorOpacity = pTableView->getBackgroundColorOpacity();
     // This is the color used for the text of played tracks.
     // data() uses this to compose the ForegroundRole QBrush if 'played' is checked.
-    m_trackPlayedColor = pTableView->getTrackPlayedColor();
+    s_trackPlayedColor = pTableView->getTrackPlayedColor();
     connect(pTableView,
             &WTrackTableView::trackPlayedColorChanged,
             this,
-            [this](QColor col) {
-                m_trackPlayedColor = col;
+            [](QColor col) {
+                s_trackPlayedColor = col;
             });
     // Same for the 'missing' color
     m_trackMissingColor = pTableView->getTrackMissingColor();
@@ -409,15 +427,10 @@ QAbstractItemDelegate* BaseTrackTableModel::delegateForColumn(
     } else if (index == fieldIndex(ColumnCache::COLUMN_TRACKLOCATIONSTABLE_LOCATION)) {
         return new LocationDelegate(pTableView);
     } else if (index == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_COLOR)) {
-        return new ColorDelegate(pTableView);
+        return new ColorDelegate(pTableView, index);
     } else if (index == fieldIndex(ColumnCache::COLUMN_LIBRARYTABLE_COVERART)) {
         auto* pCoverArtDelegate =
                 new CoverArtDelegate(pTableView);
-        // WLibraryTableView -> CoverArtDelegate
-        connect(pTableView,
-                &WLibraryTableView::onlyCachedCoversAndOverviews,
-                pCoverArtDelegate,
-                &CoverArtDelegate::slotInhibitLazyLoading);
         // CoverArtDelegate -> BaseTrackTableModel
         connect(pCoverArtDelegate,
                 &CoverArtDelegate::rowsChanged,
@@ -432,10 +445,6 @@ QAbstractItemDelegate* BaseTrackTableModel::delegateForColumn(
                 &OverviewDelegate::overviewRowsChanged,
                 this,
                 &BaseTrackTableModel::slotRefreshOverviewRows);
-        connect(pTableView,
-                &WLibraryTableView::onlyCachedCoversAndOverviews,
-                pOverviewDelegate,
-                &OverviewDelegate::slotInhibitLazyLoading);
         return pOverviewDelegate;
     }
     return new DefaultDelegate(pTableView);
@@ -448,7 +457,7 @@ QVariant BaseTrackTableModel::data(
         return QVariant();
     }
 
-    if (role == Qt::BackgroundRole) {
+    if (role == Qt::BackgroundRole && s_bApplyTrackColor) {
         const auto rgbColorValue = rawSiblingValue(
                 index,
                 ColumnCache::COLUMN_LIBRARYTABLE_COLOR);
@@ -478,6 +487,14 @@ QVariant BaseTrackTableModel::data(
                 missingRaw.toBool()) {
             return QVariant::fromValue(m_trackMissingColor);
         }
+
+        // Also use the 'played' color to grey out the columns selected in
+        // Library preferences, regardless the track's 'played' state
+        const auto field = mapColumn(index.column());
+        if (s_dimColumns.contains(field)) {
+            return QVariant::fromValue(s_trackPlayedColor);
+        }
+
         if (s_bApplyPlayedTrackColor) {
             // Custom text color for played tracks
             auto playedRaw = rawSiblingValue(
@@ -488,7 +505,7 @@ QVariant BaseTrackTableModel::data(
                     playedRaw.toBool()) {
                 // TODO Maybe adjust color for bright track colors?
                 // Here or in DefaultDelegate
-                return QVariant::fromValue(m_trackPlayedColor);
+                return QVariant::fromValue(s_trackPlayedColor);
             }
         }
     }
@@ -936,6 +953,7 @@ QVariant BaseTrackTableModel::roleValue(
         case ColumnCache::COLUMN_LIBRARYTABLE_DURATION:
         case ColumnCache::COLUMN_LIBRARYTABLE_BITRATE:
         case ColumnCache::COLUMN_LIBRARYTABLE_TRACKNUMBER:
+        case ColumnCache::COLUMN_LIBRARYTABLE_TIMESPLAYED:
         case ColumnCache::COLUMN_PLAYLISTTRACKSTABLE_POSITION:
         case ColumnCache::COLUMN_LIBRARYTABLE_REPLAYGAIN:
         case ColumnCache::COLUMN_LIBRARYTABLE_TUNING_FREQUENCY: {

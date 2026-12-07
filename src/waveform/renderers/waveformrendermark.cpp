@@ -33,8 +33,19 @@ void WaveformRenderMark::draw(QPainter* painter, QPaintEvent* /*event*/) {
 
         const double samplePosition = pMark->getSamplePosition();
         if (samplePosition != Cue::kNoPosition) {
-            const double currentMarkPoint =
-                    m_pWaveformRenderer->transformSamplePositionInRendererWorld(samplePosition);
+            // If this is the hotcue we are currently dragging (starts on left click)
+            // we adopt the position registered by WWaveformViewer
+            double currentMarkPoint = 0.0;
+            if (m_pWaveformRenderer->hotcueDragInProgress() &&
+                    pMark->getHotCue() != Cue::kNoHotCue &&
+                    pMark->getHotCue() == m_pWaveformRenderer->getHotcueDragIndex()) {
+                currentMarkPoint = m_pWaveformRenderer->getHotcueDragPos();
+            } else {
+                currentMarkPoint =
+                        m_pWaveformRenderer
+                                ->transformSamplePositionInRendererWorld(
+                                        samplePosition);
+            }
             const double sampleEndPosition = pMark->getSampleEndPosition();
             if (m_pWaveformRenderer->getOrientation() == Qt::Horizontal) {
                 const int markWidth = std::lround(image.width() /
@@ -143,12 +154,10 @@ void WaveformRenderMark::updateMarkImage(WaveformMarkPointer pMark) {
 void WaveformRenderMark::updateEndMarkImage(WaveformMarkPointer pMark) {
     if (m_pWaveformRenderer->getOrientation() == Qt::Horizontal) {
         pMark->m_pEndGraphics = std::make_unique<ImageGraphics>(
-                pMark->generateEndImage(static_cast<float>(
-                        m_pWaveformRenderer->getDevicePixelRatio())));
+                pMark->generateEndImage(m_pWaveformRenderer->getDevicePixelRatio()));
     } else {
-        pMark->m_pEndGraphics = std::make_unique<ImageGraphics>(pMark
-                        ->generateEndImage(static_cast<float>(
-                                m_pWaveformRenderer->getDevicePixelRatio()))
+        pMark->m_pEndGraphics = std::make_unique<ImageGraphics>(
+                pMark->generateEndImage(m_pWaveformRenderer->getDevicePixelRatio())
                         .transformed(QTransform().rotate(90)));
     }
 }

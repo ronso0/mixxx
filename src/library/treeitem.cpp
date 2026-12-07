@@ -1,5 +1,6 @@
 #include "library/treeitem.h"
 
+#include "library/libraryfeature.h"
 #include "util/make_const_iterator.h"
 
 /*
@@ -31,11 +32,13 @@ TreeItem::TreeItem(
         LibraryFeature* pFeature,
         QString label,
         QVariant data)
-    : m_pFeature(pFeature),
-      m_pParent(nullptr),
-      m_label(std::move(label)),
-      m_data(std::move(data)),
-      m_bold(false) {
+        : m_pFeature(pFeature),
+          m_pParent(nullptr),
+          m_label(std::move(label)),
+          m_data(std::move(data)),
+          m_bold(false),
+          m_needsUpdate(false),
+          m_isWatched(false) {
 }
 
 TreeItem::~TreeItem() {
@@ -51,8 +54,7 @@ int TreeItem::parentRow() const {
 }
 
 TreeItem* TreeItem::child(int row) const {
-    DEBUG_ASSERT(row >= 0);
-    VERIFY_OR_DEBUG_ASSERT(row < m_children.size()) {
+    VERIFY_OR_DEBUG_ASSERT(row >= 0 && row < m_children.size()) {
         return nullptr;
     }
     return m_children[row];
@@ -83,6 +85,14 @@ void TreeItem::initFeatureRecursively(LibraryFeature* pFeature) {
     }
 }
 
+void TreeItem::updateIsWatchedLibraryPathRecursively(bool watched) {
+    setIsWatchedLibraryPath(watched);
+    for (auto* pChild : std::as_const(m_children)) {
+        pChild->setIsWatchedLibraryPath(watched);
+        pChild->updateIsWatchedLibraryPathRecursively(watched);
+    }
+}
+
 TreeItem* TreeItem::appendChild(
         QString label,
         QVariant data) {
@@ -109,4 +119,8 @@ void TreeItem::removeChildren(int row, int count) {
     DEBUG_ASSERT(row <= (m_children.size() - count));
     qDeleteAll(m_children.constBegin() + row, m_children.constBegin() + (row + count));
     constErase(&m_children, m_children.constBegin() + row, m_children.constBegin() + (row + count));
+}
+
+bool TreeItem::isDataUniqueInFeature() const {
+    return feature()->isItemDataUnique(m_data);
 }
