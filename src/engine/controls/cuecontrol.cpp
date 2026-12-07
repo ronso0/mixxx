@@ -1346,6 +1346,7 @@ void CueControl::hotcueClear(HotcueControl* pControl, double value) {
         return;
     }
     detachCue(pControl);
+    // Note: if this is a loop cue the temporary loop is also cleared if it matches
     m_pLoadedTrack->removeCue(pCue);
     setHotcueFocusIndex(Cue::kNoHotCue);
 }

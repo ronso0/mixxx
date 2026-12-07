@@ -1255,9 +1255,38 @@ void Track::removeCue(const CuePointer& pCue) {
     if (!pCue) {
         return;
     }
+    qWarning() << "Track::removeCue";
 
     auto locked = QMutexLocker(&m_qMutex);
     disconnect(pCue.get(), nullptr, this, nullptr);
+
+    // If this is a Loop Hotcue also remove the matching temporary loop
+    if (pCue->getType() == mixxx::CueType::Loop &&
+            pCue->getHotCue() != Cue::kNoHotCue) {
+        qWarning() << "   -> is Loop Hotcue";
+        const auto& start = pCue->getPosition();
+        const auto& end = pCue->getEndPosition();
+        QMutableListIterator<CuePointer> it(m_cuePoints);
+        while (it.hasNext()) {
+            CuePointer pOtherCue = it.next();
+            VERIFY_OR_DEBUG_ASSERT(pOtherCue != pCue) {
+                continue;
+            }
+            qWarning() << "    other start:" << pOtherCue->getPosition();
+            qWarning() << "    other end:  " << pOtherCue->getEndPosition();
+            if (pOtherCue->getType() == mixxx::CueType::Loop &&
+                    pOtherCue->getHotCue() == Cue::kNoHotCue &&
+                    pOtherCue->getPosition() == start &&
+                    pOtherCue->getEndPosition() == end) {
+                qWarning() << "   Hit! remove";
+                disconnect(pOtherCue.get(), nullptr, this, nullptr);
+                it.remove();
+                emit loopRemove();
+                break;
+            }
+        }
+    }
+
     m_cuePoints.removeOne(pCue);
     if (pCue->getType() == mixxx::CueType::MainCue) {
         m_record.setMainCuePosition(mixxx::audio::kStartFramePos);
