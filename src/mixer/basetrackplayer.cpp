@@ -530,6 +530,12 @@ TrackPointer BaseTrackPlayerImpl::unloadTrack() {
 
     disconnectLoadedTrack();
 
+    // Remove the temp loop cue if the option is set
+    // TODO add option to DlgPrefDecks
+    if (true) {
+        m_pLoadedTrack->removeTempLoopCue();
+    }
+
     // Do not reset m_pReplayGain here, because the track might be still
     // playing and the last buffer will be processed.
 
