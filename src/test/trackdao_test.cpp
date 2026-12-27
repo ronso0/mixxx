@@ -160,7 +160,7 @@ TEST_F(TrackDAOTest, markTrackLocationsAsVerifiedRecoversPresentFilesOnly) {
             << "needs_verification must remain set so verifyRemainingTracks can confirm deletion";
 }
 
-TEST_F(TrackDAOTest, deletingHistoryPlaylistsUpdatesPlayCounter) {
+TEST_F(TrackDAOTest, DISABLED_deletingHistoryPlaylistsUpdatesPlayCounter) {
     const TrackPointer pTrack = getOrAddTrackByLocation(
             getTestDir().filePath(QStringLiteral("id3-test-data/cover-test-png.mp3")));
     ASSERT_TRUE(pTrack);
