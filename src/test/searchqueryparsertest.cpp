@@ -1469,18 +1469,67 @@ TEST_F(SearchQueryParserTest, OrOperatorInParenthesis) {
 
     // | inside quotes and unclosed parenthesis
     pQuery = m_parser.parseQuery(R"(shoe (black"|purple) | jacket" (white|"red)", QString());
-    //                                   (     "↑        ↑       " (     ↑"
-    //                            not splitting here or here,            |
-    //                            they're inside quotes                  |
-    //                                                    not splitting here either
-    //                                                    because of missing )
-    //                          = shoe
-    //                        AND (black"|purple) | jacket
-    //                        AND (white|"red
+    //                                         |        |                |
+    //                                   splitting everywhere because quotes inside
+    //                                   a term and an unclosed ( are literals
+    //                          = shoe AND (black" OR purple)
+    //                         OR jacket" AND (white
+    //                         OR "red
     EXPECT_FALSE(pQuery->match(pTrackA)); // purple
     EXPECT_FALSE(pQuery->match(pTrackB)); // black shoe
-    EXPECT_FALSE(pQuery->match(pTrackC)); // red shoe
+    EXPECT_TRUE(pQuery->match(pTrackC));  // red shoe
     EXPECT_FALSE(pQuery->match(pTrackD)); // white jacket
     EXPECT_FALSE(pQuery->match(pTrackE)); // white
-    EXPECT_FALSE(pQuery->match(pTrackE)); // jacket
+    EXPECT_FALSE(pQuery->match(pTrackF)); // jacket
+}
+
+TEST_F(SearchQueryParserTest, OrOperatorInParenthesisEdgeCases) {
+    m_parser.setSearchColumns({"title"});
+
+    const QStringList titles = {
+            "purple", "black shoe", "red shoe", "purple shoe", "live (black)", "foo", "12\" mix", "a | b"};
+    QList<TrackPointer> tracks;
+    for (const QString& title : titles) {
+        tracks << newTestTrack();
+        tracks.last()->setTitle(title);
+    }
+
+    const auto expectMatches = [&](const QString& query, const QStringList& expected) {
+        const auto pQuery = m_parser.parseQuery(query, QString());
+        QStringList matches;
+        for (const TrackPointer& pTrack : std::as_const(tracks)) {
+            if (pQuery->match(pTrack)) {
+                matches << pTrack->getTitle();
+            }
+        }
+        EXPECT_EQ(expected, matches) << qPrintable(query);
+    };
+
+    // Unbalanced parenthesis and quotes are literals
+    expectMatches("black) | foo", {"live (black)", "foo"});
+    expectMatches("(black | foo", {"live (black)", "foo"});
+    expectMatches(R"(12" | foo | 7")", {"foo", "12\" mix"});
+
+    // Operators and parenthesis inside quotes are literals
+    expectMatches(R"(foo OR"a | b")", {"foo", "a | b"});
+    expectMatches(R"_(("live (black)" | foo))_", {"live (black)", "foo"});
+
+    // Negated, nested and adjacent
+    expectMatches("shoe -(black | purple)", {"red shoe"});
+    expectMatches("shoe ((black|purple) | red)", {"black shoe", "red shoe", "purple shoe"});
+    expectMatches("(black|purple)(shoe|foo)", {"black shoe", "purple shoe"});
+
+    // Filter argument, not a nested query
+    expectMatches("title: (bl | black)", {"live (black)"});
+
+    // No search term
+    expectMatches("(-)", {});
+
+    // The SQL query needs to be grouped the same way
+    EXPECT_STREQ(
+            qPrintable(QStringLiteral(
+                    "(title IS NOT NULL AND title LIKE '%shoe%') AND "
+                    "(NOT ((title IS NOT NULL AND title LIKE '%black%') OR "
+                    "(title IS NOT NULL AND title LIKE '%purple%')))")),
+            qPrintable(m_parser.parseQuery("shoe -(black|purple)", QString())->toSql()));
 }
