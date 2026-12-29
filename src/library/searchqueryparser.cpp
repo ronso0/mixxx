@@ -1,6 +1,7 @@
 #include "library/searchqueryparser.h"
 
 #include <QRegularExpression>
+#include <algorithm>
 #include <memory>
 #include <utility>
 
@@ -53,16 +54,31 @@ std::pair<QString, Quoted> consumeQuotedArgument(QString argument,
     return {argument, Quoted::Complete};
 }
 
-bool hasClosingParenthesis(const QString& token, const QStringList& tokens) {
-    if (token.contains(")")) {
-        return true;
-    }
-    for (const QString& t : tokens) {
-        if (t.contains(")")) {
-            return true;
+/// Like in getTextArgument(), quoted strings are only recognized at the start of
+/// a term or filter argument. Other quotes are literals, e.g. the inch sign in 12"
+bool isOpeningQuote(const QString& query, int pos, int termPos) {
+    return query[pos] == '"' &&
+            (pos == termPos || query[pos - 1].isSpace() ||
+                    QStringLiteral("(|-:=\"").contains(query[pos - 1]));
+}
+
+/// Returns the position of the ')' matching the '(' at openPos, ignoring quoted
+/// strings. Returns -1 if there is none, or if there is no '(' at openPos.
+int findClosingParenthesis(const QString& query, int openPos) {
+    int parenthLevel = 0;
+    for (int pos = openPos; pos < query.size(); ++pos) {
+        if (query[pos] == '(') {
+            parenthLevel++;
+        } else if (query[pos] == ')') {
+            parenthLevel--;
+        } else if (isOpeningQuote(query, pos, openPos)) {
+            pos = std::max(pos, static_cast<int>(query.indexOf('"', pos + 1)));
+        }
+        if (parenthLevel == 0) {
+            return query[pos] == ')' ? pos : -1;
         }
     }
-    return false;
+    return -1;
 }
 
 } // anonymous namespace
@@ -213,7 +229,6 @@ void SearchQueryParser::parseTokens(QStringList tokens,
     // 1) nested OR (invalid query or literal '(||)') and
     // 2) plain text/crate queries.
     auto createUntaggedNode = [&](const QString& arg) {
-        qWarning().noquote() << "   create untagged node:        " << arg;
         if (m_searchCrates) {
             auto gNode = std::make_unique<OrNode>();
             gNode->addNode(std::make_unique<CrateFilterNode>(
@@ -244,12 +259,16 @@ void SearchQueryParser::parseTokens(QStringList tokens,
         bool negate = token.startsWith(kNegatePrefix);
         std::unique_ptr<QueryNode> pNode;
 
+        // Check for a (negated) query in parenthesis. It may span multiple tokens.
+        const int openIdx = negate ? 1 : 0;
+        const QString remaining = (QStringList{token} + tokens).join(' ');
+        const int closingIdx = findClosingParenthesis(remaining, openIdx);
+
         const QRegularExpressionMatch textFilterMatch = m_textFilterMatcher.match(token);
         const QRegularExpressionMatch numericFilterMatch = m_numericFilterMatcher.match(token);
         const QRegularExpressionMatch specialFilterMatch = m_specialFilterMatcher.match(token);
         if (textFilterMatch.hasMatch()) {
             const QString field = resolveFilter(textFilterMatch.captured(1));
-            qWarning().noquote() << "-> parseTokens -> text filter:" << token;
             // TODO/NiceToHave
             // allow 'cm:(one|two|three)
             // * check if token is '(...)'
@@ -288,7 +307,6 @@ void SearchQueryParser::parseTokens(QStringList tokens,
             }
         } else if (numericFilterMatch.hasMatch()) {
             const QString field = numericFilterMatch.captured(1);
-            qWarning().noquote() << "-> parseTokens -> num filter:" << token;
             QString argument = getTextArgument(numericFilterMatch.captured(2), &tokens).argument;
 
             if (!argument.isEmpty()) {
@@ -301,7 +319,6 @@ void SearchQueryParser::parseTokens(QStringList tokens,
                 }
             }
         } else if (specialFilterMatch.hasMatch()) {
-            qWarning().noquote() << "  > special filter:" << token;
             bool fuzzy = token.startsWith(kFuzzyPrefix);
             bool negate = token.startsWith(kNegatePrefix);
             const QString field = resolveFilter(specialFilterMatch.captured(1));
@@ -343,45 +360,23 @@ void SearchQueryParser::parseTokens(QStringList tokens,
                             m_pTrackCollection->database());
                 }
             }
-        } else if (token.startsWith("(") && hasClosingParenthesis(token, tokens)) {
-            qWarning().noquote() << "-> parseTokens -> (...) query:" << token;
-            QString nestedQuery = token.mid(1);
-
-            // We found an opening ( and a closing ) somewhere.
-            // Now we collect tokens until we find the one containing the closing ')'
-            while (!nestedQuery.contains(")") && !tokens.isEmpty()) {
-                nestedQuery += " " + tokens.takeFirst();
-            }
-
+        } else if (closingIdx != -1) {
+            const QString nestedQuery = remaining.mid(openIdx + 1, closingIdx - openIdx - 1);
             // If there is text AFTER the ')', put it back in the tokens list
-            int closingIdx = nestedQuery.lastIndexOf(")");
-            qWarning() << "   > closing idx:" << closingIdx;
-            DEBUG_ASSERT(closingIdx != -1);
-            qWarning() << "   > isolate parenthesis content";
-            if (closingIdx < nestedQuery.length()) {
-                qWarning() << "   >> text after closingIdx";
-                const QString trailing = nestedQuery.mid(closingIdx + 1).trimmed();
-                qWarning().noquote() << "   >> trailing:" << trailing;
-                if (!trailing.isEmpty()) {
-                    tokens.prepend(trailing);
-                }
-            }
-            nestedQuery = nestedQuery.left(closingIdx);
+            tokens = remaining.mid(closingIdx + 1).split(' ');
 
             const QString trimmedNested = nestedQuery.trimmed();
             if (trimmedNested.isEmpty() ||
                     trimmedNested == QStringLiteral("OR") ||
-                    trimmedNested == QStringLiteral("|")) {
+                    trimmedNested == QStringLiteral("|") ||
+                    trimmedNested == QStringLiteral("-")) {
                 // Safeguard: If the parenthesis is empty or just an operator,
                 // we call our lambda to treat the whole thing as a literal term.
-                qWarning() << "   > ! nested query is empty or operator, "
-                              "falling back to literal";
                 pNode = createUntaggedNode("(" + nestedQuery + ")");
             } else {
                 pNode = parseOrNode(nestedQuery);
             }
         } else {
-            qWarning().noquote() << "-> parseTokens -> untagged query:" << token;
             // If no advanced search feature matched, treat it as a search term.
             if (negate) {
                 token = token.mid(1);
@@ -411,7 +406,6 @@ std::unique_ptr<AndNode> SearchQueryParser::parseAndNode(const QString& query) c
 }
 
 std::unique_ptr<OrNode> SearchQueryParser::parseOrNode(const QString& query) const {
-    qWarning().noquote() << " > parseOrNode:" << query;
     auto pQuery = std::make_unique<OrNode>();
 
     const QStringList rawAndNodes = splitTopLevelOr(query);
@@ -430,18 +424,13 @@ std::unique_ptr<QueryNode> SearchQueryParser::parseQuery(
         const QString& extraFilter) const {
     auto pQuery(std::make_unique<AndNode>());
 
-    qWarning() << ".";
     if (!extraFilter.isEmpty()) {
-        qWarning().noquote() << "> parseQuery:" << query << "| extra:" << extraFilter;
         pQuery->addNode(std::make_unique<SqlNode>(extraFilter));
-    } else {
-        qWarning().noquote() << "> parseQuery:" << query;
     }
 
     if (!query.isEmpty()) {
         pQuery->addNode(parseOrNode(query));
     }
-    qWarning() << ".";
 
     return pQuery;
 }
@@ -453,64 +442,56 @@ QStringList SearchQueryParser::splitQueryIntoWords(const QString& query) {
 }
 
 QStringList SearchQueryParser::splitTopLevelOr(const QString& query) const {
-    qWarning().noquote() << "     splitTopLevelOr:" << query;
     QStringList parts;
-    int lastSplitPos = 0;  // start of the current segment
-    int scanPos = 0;       // count of chars we've checked for quotes/parenthesis
-    int parenthLevel = 0;  //
-    bool inQuotes = false; // is the current OR/| in quotes or not
+    int lastSplitPos = 0; // start of the current segment
+    int scanPos = 0;      // count of chars we've checked for quotes/parenthesis
+    int termPos = 0;      // start of the current search term
 
     QRegularExpressionMatchIterator it = kSplitOnOrOperatorRegexp.globalMatch(query);
 
     while (it.hasNext()) {
         // Nth occurrence of OR/|
         QRegularExpressionMatch match = it.next();
-        qWarning().noquote() << "     -> it next:" << match.captured(0);
         // position of 'O'/'|'
         int matchPos = match.capturedStart();
 
         // scan characters since the last match (pos after last 'R'/'|')
-        // for quotes.
-        for (; scanPos < matchPos; ++scanPos) {
-            const QChar c = query[scanPos];
-            if (c == '\"') {
-                // toggle quote state
-                inQuotes = !inQuotes;
-            } else if (!inQuotes) {
-                // sount parenthesis if we aren't inside a quoted string
-                if (c == '(') {
-                    parenthLevel++;
-                } else if (c == ')') {
-                    parenthLevel--;
-                }
+        // and skip quoted strings and parenthesis, if they are closed.
+        while (scanPos < matchPos) {
+            int closingPos = -1;
+            if (isOpeningQuote(query, scanPos, termPos)) {
+                closingPos = query.indexOf('"', scanPos + 1);
+            } else if (scanPos == termPos ||
+                    (scanPos == termPos + 1 && query[termPos] == '-')) {
+                closingPos = findClosingParenthesis(query, scanPos);
             }
+            if (closingPos != -1) {
+                scanPos = closingPos + 1;
+                termPos = scanPos;
+                continue;
+            }
+            // Next term, unless this is the argument in 'filter: argument'
+            if (query[scanPos] == ' ' && (scanPos == 0 || query[scanPos - 1] != ':')) {
+                termPos = scanPos + 1;
+            }
+            ++scanPos;
         }
 
-        // split if we are at the top level AND not in quotes
-        if (!inQuotes && parenthLevel == 0) {
-            qWarning().noquote() << "        found:"
-                                 << query.mid(lastSplitPos, matchPos - lastSplitPos)
-                                            .trimmed();
+        // split if we didn't skip the operator
+        if (scanPos == matchPos) {
             parts << query.mid(lastSplitPos, matchPos - lastSplitPos).trimmed();
             lastSplitPos = match.capturedEnd();
+            scanPos = lastSplitPos;
+            termPos = lastSplitPos;
         }
-
-        // advance the scan position past the operator so we have a start
-        // position for the next scan
-        scanPos = match.capturedEnd();
     }
 
     // capture the final segment
     const QString finalPart = query.mid(lastSplitPos).trimmed();
     if (!finalPart.isEmpty()) {
-        qWarning().noquote() << "     -> finalPart:" << finalPart;
         parts << finalPart;
     }
 
-    qWarning() << "     -> parts: (" << parts.size() << ")";
-    for (const QString& part : std::as_const(parts)) {
-        qWarning().noquote() << "        " << part;
-    }
     return parts;
 }
 
